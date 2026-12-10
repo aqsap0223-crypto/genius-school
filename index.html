@@ -56,7 +56,7 @@
   </select>
 
   <label class="small">User ID</label>
-  <input id="loginId" type="text" placeholder="Apni ID likhein">
+  <input id="loginId" type="text" placeholder="Apni ID likhein (Principal ID: PRINCIPAL-756)">
 
   <label class="small">PIN</label>
   <input id="loginPin" type="password" placeholder="Apna khufiya PIN likhein">
@@ -64,7 +64,7 @@
   <button type="button" id="loginBtn" class="btn green">Login</button>
 
   <p class="small">
-    Har user apni alag ID aur PIN se login karega. Principal control sirf Principal ke paas rahega.
+    Har user apni alag ID aur PIN se login karega. Principal ke liye ID <b>PRINCIPAL-756</b> aur initial PIN <b>0686</b> hai.
   </p>
   <p class="small" id="loginMsg" style="color:#dc2626;font-weight:bold;margin-top:8px"></p>
 </div>
@@ -279,7 +279,8 @@ import {
   onSnapshot
 } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 
-const INITIAL_PRINCIPAL_PIN = "1575";
+const PRINCIPAL_ID = "PRINCIPAL-756";
+const INITIAL_PRINCIPAL_PIN = "0686";
 const DEFAULT_SCHOOL_NAME = "The Genius School";
 
 const firebaseConfig = {
@@ -297,7 +298,7 @@ const db = getFirestore(app);
 
 const DEFAULT_PRINCIPAL = {
   name: "Principal",
-  id: "PRINCIPAL-01",
+  id: PRINCIPAL_ID,
   role: "principal",
   pin: INITIAL_PRINCIPAL_PIN
 };
@@ -343,7 +344,8 @@ function applyBranding() {
 }
 
 function getPrincipalUser() {
-  let found = users.find(u => String(u.id).toLowerCase() === "principal-01" && String(u.role).toLowerCase() === "principal");
+  const targetId = PRINCIPAL_ID.toLowerCase();
+  let found = users.find(u => String(u.id).toLowerCase() === targetId && String(u.role).toLowerCase() === "principal");
   if (!found) {
     found = Object.assign({}, DEFAULT_PRINCIPAL);
     setDoc(doc(db, "users", found.id), found, { merge: true }).catch(() => {});
@@ -581,6 +583,8 @@ function updateQueueUI() {
 }
 
 function startRealtimeSync() {
+  const targetId = PRINCIPAL_ID.toLowerCase();
+
   onSnapshot(doc(db, "settings", "global"), (snap) => {
     if (snap.exists()) {
       settings = { schoolName: DEFAULT_SCHOOL_NAME, logoDataUrl: "", ...snap.data() };
@@ -601,12 +605,19 @@ function startRealtimeSync() {
 
   onSnapshot(collection(db, "users"), (snap) => {
     const list = snap.docs.map(d => ({ ...d.data(), id: d.data().id || d.id }));
-    const hasPrincipal = list.some(u => String(u.id).toLowerCase() === "principal-01");
-    if (!hasPrincipal) {
+    const foundPrincipal = list.find(u => String(u.id).toLowerCase() === targetId);
+    if (!foundPrincipal) {
       setDoc(doc(db, "users", DEFAULT_PRINCIPAL.id), DEFAULT_PRINCIPAL, { merge: true }).catch(() => {});
       users = [Object.assign({}, DEFAULT_PRINCIPAL), ...list];
     } else {
-      users = list;
+      const normalized = {
+        ...DEFAULT_PRINCIPAL,
+        ...foundPrincipal,
+        id: PRINCIPAL_ID,
+        role: "principal",
+        pin: foundPrincipal.pin || INITIAL_PRINCIPAL_PIN
+      };
+      users = list.map(u => String(u.id).toLowerCase() === targetId ? normalized : u);
     }
     if (me) {
       const updatedMe = users.find(u => String(u.id).toLowerCase() === String(me.id).toLowerCase());
@@ -655,6 +666,7 @@ async function recordFailedAttempt(msgEl, baseMsg) {
 async function doLogin() {
   const msg = document.getElementById("loginMsg");
   const now = Date.now();
+  const targetId = PRINCIPAL_ID.toLowerCase();
 
   if (security.lockUntil && now < security.lockUntil) {
     const remSec = Math.ceil((security.lockUntil - now) / 1000);
@@ -671,7 +683,7 @@ async function doLogin() {
     return;
   }
 
-  if (r !== "principal" && id.toLowerCase() === "principal-01") {
+  if (r !== "principal" && id.toLowerCase() === targetId) {
     await recordFailedAttempt(msg, "Principal ID sirf Principal role ke liye mehdood hai.");
     return;
   }
@@ -682,7 +694,7 @@ async function doLogin() {
   );
 
   if (!found) {
-    await recordFailedAttempt(msg, "Ye ID is role ke sath mojood nahi hai.");
+    await recordFailedAttempt(msg, `Ye ID is role ke sath mojood nahi hai (Principal ID: ${PRINCIPAL_ID}).`);
     return;
   }
   if (String(found.pin || "").trim() !== pin) {
@@ -897,7 +909,7 @@ async function addUser() {
     alert("Naam, ID aur PIN teeno likhein.");
     return;
   }
-  if (id.toLowerCase() === "principal-01") {
+  if (id.toLowerCase() === PRINCIPAL_ID.toLowerCase()) {
     alert("Ye ID reserved hai.");
     return;
   }
@@ -954,7 +966,6 @@ function render() {
     ? "Last Principal Login: " + security.lastPrincipalLogin
     : "";
 
-  // Students Tab
   const q = (document.getElementById("sSearch").value || "").toLowerCase().trim();
   const list = vis.filter(s => (s.name || "").toLowerCase().includes(q) || (s.sid || "").toLowerCase().includes(q));
 
@@ -971,7 +982,6 @@ function render() {
     </div>`;
   }).join("") || '<p class="small">Koi record nahi.</p>';
 
-  // Attendance Tab
   document.getElementById("aList").innerHTML = vis.map(s => {
     const txt = `Assalam-o-Alaikum! ${s.name} (Class ${s.cls || "-"}) aaj ${s.present ? "Hazir" : "Ghair Hazir"} hai. - ${sName}`;
     return `<div class="row">
@@ -980,7 +990,6 @@ function render() {
     </div>`;
   }).join("") || '<p class="small">Koi data nahi.</p>';
 
-  // Fees Tab
   document.getElementById("fList").innerHTML = vis.map(s => {
     const fee = Math.max(0, toNum(s.fee));
     const paid = Math.max(0, toNum(s.paid));
@@ -995,7 +1004,6 @@ function render() {
     </div>`;
   }).join("") || '<p class="small">Koi data nahi.</p>';
 
-  // Result Tab
   document.getElementById("rList").innerHTML = vis.map(s => {
     const gr = grade(s.marks);
     const has = !(s.marks === "" || s.marks === null || s.marks === undefined || isNaN(Number(s.marks)));
@@ -1008,7 +1016,6 @@ function render() {
     </div>`;
   }).join("") || '<p class="small">Koi data nahi.</p>';
 
-  // Paper / Test / Syllabus Tab
   const visiblePapers = canEdit()
     ? papers
     : papers.filter(p => {
@@ -1038,7 +1045,6 @@ function render() {
     </div>`;
   }).join("") || '<p class="small">Koi Paper / Test / Syllabus mojood nahi.</p>';
 
-  // Notice Tab
   const visibleNotices = canEdit()
     ? notices
     : notices.filter(n => n.mode === "all" || (n.mode === "single" && visSids.has(String(n.targetSid || "").toLowerCase())));
@@ -1055,7 +1061,6 @@ function render() {
     </div>`;
   }).join("") || '<p class="small">Koi notice mojood nahi.</p>';
 
-  // Simple Msg Tab
   const visibleMsgs = canEdit()
     ? simpleMsgs
     : simpleMsgs.filter(m => visSids.has(String(m.targetSid || "").toLowerCase()));
@@ -1076,19 +1081,17 @@ function render() {
     </div>`;
   }).join("") || '<p class="small">Koi simple message nahi.</p>';
 
-  // Users Tab (Principal only)
   if (me.role === "principal") {
     document.getElementById("uList").innerHTML = users.map(u =>
       `<div class="row">
         <b>${u.name}</b> - ID: <b>${u.id}</b> | Role: ${u.role} | PIN: ••••<br>
         <button type="button" class="act-pin" data-uid="${u.id}" style="margin-top:6px">PIN Badlein</button>
-        ${String(u.id).toUpperCase() !== "PRINCIPAL-01" ? ` <button type="button" class="red act-del-u" data-uid="${u.id}" style="margin-top:6px">Delete</button>` : ""}
+        ${String(u.id).toUpperCase() !== PRINCIPAL_ID ? ` <button type="button" class="red act-del-u" data-uid="${u.id}" style="margin-top:6px">Delete</button>` : ""}
       </div>`
     ).join("");
   }
 }
 
-// Event Listeners
 document.getElementById("loginBtn").addEventListener("click", doLogin);
 document.getElementById("loginPin").addEventListener("keydown", function(e) {
   if (e.key === "Enter") doLogin();
@@ -1105,7 +1108,6 @@ document.getElementById("nMode").addEventListener("change", function() {
 document.getElementById("waQueueNextBtn").addEventListener("click", nextBulkQueue);
 document.getElementById("waQueueStopBtn").addEventListener("click", function() { stopBulkQueue(); });
 
-// School Setting Listeners
 document.getElementById("logoPickBtn").addEventListener("click", function() {
   document.getElementById("logoFileInput").click();
 });
@@ -1133,7 +1135,6 @@ document.getElementById("logoRemoveBtn").addEventListener("click", function() {
 });
 document.getElementById("saveSettingBtn").addEventListener("click", saveSchoolSetting);
 
-// Paper Camera & PDF Listeners
 document.getElementById("pCamBtn").addEventListener("click", function() { document.getElementById("pCamInput").click(); });
 document.getElementById("pPdfBtn").addEventListener("click", function() { document.getElementById("pPdfInput").click(); });
 document.getElementById("pClearFileBtn").addEventListener("click", function() { clearDraftFile("paper"); });
@@ -1144,7 +1145,6 @@ document.getElementById("pPdfInput").addEventListener("change", function(e) {
   if (e.target.files && e.target.files[0]) setDraftFile("paper", e.target.files[0]);
 });
 
-// Simple Msg Camera & PDF Listeners
 document.getElementById("mCamBtn").addEventListener("click", function() { document.getElementById("mCamInput").click(); });
 document.getElementById("mPdfBtn").addEventListener("click", function() { document.getElementById("mPdfInput").click(); });
 document.getElementById("mClearFileBtn").addEventListener("click", function() { clearDraftFile("msg"); });
@@ -1162,7 +1162,6 @@ document.getElementById("addNoticeBtn").addEventListener("click", addNotice);
 document.getElementById("addSimpleMsgBtn").addEventListener("click", addSimpleMsg);
 document.getElementById("addUserBtn").addEventListener("click", addUser);
 
-// Backup / Restore (Firestore)
 document.getElementById("exportBtn").addEventListener("click", function() {
   if (!me || me.role !== "principal") return;
   const blob = new Blob([JSON.stringify({ students, users, papers, notices, simpleMsgs, settings }, null, 2)], { type: "application/json" });
@@ -1210,7 +1209,6 @@ document.getElementById("restoreFile").addEventListener("change", async function
   e.target.value = "";
 });
 
-// Delegated Button Actions (Firestore)
 document.getElementById("app").addEventListener("click", async function(e) {
   const t = e.target;
   if (!t || !t.tagName || t.tagName !== "BUTTON") return;
@@ -1295,7 +1293,7 @@ document.getElementById("app").addEventListener("click", async function(e) {
     if (!cleanPin) { alert("PIN khali nahi ho sakta."); return; }
     await setDoc(doc(db, "users", uid), { pin: cleanPin, updatedAt: Date.now() }, { merge: true });
     alert("PIN update ho gaya.");
-  } else if (t.classList.contains("act-del-u") && me && me.role === "principal" && String(uid).toUpperCase() !== "PRINCIPAL-01") {
+  } else if (t.classList.contains("act-del-u") && me && me.role === "principal" && String(uid).toUpperCase() !== PRINCIPAL_ID) {
     if (!confirm("Delete User?")) return;
     await deleteDoc(doc(db, "users", uid));
   }
