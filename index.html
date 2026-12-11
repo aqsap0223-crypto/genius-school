@@ -8,6 +8,9 @@
   body { font-family: Arial, sans-serif; background: #f1f5f9; margin: 0; padding: 12px; color: #0f172a; }
   .brandHeader { display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; margin: 6px 0 10px; }
   .brandLogo { width: 46px; height: 46px; object-fit: cover; border-radius: 50%; border: 2px solid #1e3a8a; background: #fff; }
+  .brandTextWrap { text-align: center; }
+  .brandTopLine { font-size: 12px; color: #334155; font-style: italic; margin-bottom: 2px; }
+  .brandSubLine { font-size: 12px; color: #1e3a8a; font-weight: bold; margin-top: 2px; }
   h1 { text-align: center; color: #1e3a8a; font-size: 22px; margin: 0; }
   .card { background: #fff; padding: 14px; border-radius: 12px; margin-top: 12px; box-shadow: 0 2px 6px rgba(0,0,0,0.08); }
   input, select, textarea { width: 100%; padding: 10px; margin: 5px 0; border: 1px solid #cbd5e1; border-radius: 8px; box-sizing: border-box; font-size: 14px; font-family: Arial, sans-serif; }
@@ -40,7 +43,11 @@
 
 <div class="brandHeader">
   <img id="headerLogo" class="brandLogo hidden" alt="School Logo">
-  <h1 id="headerTitle">🏫 The Genius School App</h1>
+  <div class="brandTextWrap">
+    <div id="headerTopLine" class="brandTopLine">My Lord, Increase me in Knowledge</div>
+    <h1 id="headerTitle">🏫 The Genius School App</h1>
+    <div id="headerSubLine" class="brandSubLine">digitalize way to education</div>
+  </div>
   <span id="syncStatus" class="syncBadge">☁️ Firestore Live</span>
 </div>
 
@@ -56,17 +63,26 @@
   </select>
 
   <label class="small">User ID</label>
-  <input id="loginId" type="text" placeholder="Apni ID likhein (Principal ID: PRINCIPAL-756)">
+  <input id="loginId" type="text" placeholder="Apni ID likhein">
 
   <label class="small">PIN</label>
-  <input id="loginPin" type="password" placeholder="Apna khufiya PIN likhein">
+  <input id="loginPin" type="password" placeholder="Enter Principal PIN">
 
   <button type="button" id="loginBtn" class="btn green">Login</button>
 
-  <p class="small">
-    Har user apni alag ID aur PIN se login karega. Principal ke liye ID <b>PRINCIPAL-756</b> aur initial PIN <b>0686</b> hai.
-  </p>
   <p class="small" id="loginMsg" style="color:#dc2626;font-weight:bold;margin-top:8px"></p>
+
+  <!-- FIRST-TIME PRINCIPAL SETUP (ONLY WHEN NO PRINCIPAL EXISTS IN DATABASE) -->
+  <div id="firstSetupBox" class="hidden" style="margin-top:14px;border-top:1px solid #e2e8f0;padding-top:12px">
+    <h4>🔑 First-Time Principal Setup</h4>
+    <p class="small">Database me abhi Principal account set nahi hai. Apni ID aur khufiya PIN khud set karein:</p>
+    <input id="setupName" type="text" placeholder="Principal ka Naam (e.g. Principal)">
+    <input id="setupId" type="text" placeholder="Apni Principal ID likhein (e.g. MY-PRINCIPAL-ID)">
+    <input id="setupPin" type="password" placeholder="Apna naya khufiya PIN likhein (kam az kam 4 characters)">
+    <input id="setupPinConfirm" type="password" placeholder="PIN dobara likhein">
+    <button type="button" id="saveSetupBtn" class="btn">Save Principal ID & PIN</button>
+    <p class="small" id="setupMsg" style="color:#dc2626;font-weight:bold;margin-top:6px"></p>
+  </div>
 </div>
 
 <!-- APP -->
@@ -279,9 +295,9 @@ import {
   onSnapshot
 } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 
-const PRINCIPAL_ID = "PRINCIPAL-756";
-const INITIAL_PRINCIPAL_PIN = "0686";
 const DEFAULT_SCHOOL_NAME = "The Genius School";
+const HEADER_TOP_TEXT = "My Lord, Increase me in Knowledge";
+const HEADER_SUB_TEXT = "digitalize way to education";
 
 const firebaseConfig = {
   apiKey: "AIzaSyCS95kR3hcMnH3ECk__JMZme31HGNhdVfQ",
@@ -296,21 +312,15 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 const db = getFirestore(app);
 
-const DEFAULT_PRINCIPAL = {
-  name: "Principal",
-  id: PRINCIPAL_ID,
-  role: "principal",
-  pin: INITIAL_PRINCIPAL_PIN
-};
-
 let me = null;
+let usersLoaded = false;
 let waQueue = { items: [], index: 0, msg: "" };
 let draftPaperFile = null;
 let draftMsgFile = null;
 const sessionFiles = {};
 
 let students = [];
-let users = [Object.assign({}, DEFAULT_PRINCIPAL)];
+let users = [];
 let papers = [];
 let notices = [];
 let simpleMsgs = [];
@@ -332,7 +342,9 @@ function getSchoolName() {
 function applyBranding() {
   const sName = getSchoolName();
   document.title = sName + " App";
+  document.getElementById("headerTopLine").textContent = HEADER_TOP_TEXT;
   document.getElementById("headerTitle").textContent = "🏫 " + sName + " App";
+  document.getElementById("headerSubLine").textContent = HEADER_SUB_TEXT;
   const hLogo = document.getElementById("headerLogo");
   if (settings.logoDataUrl) {
     hLogo.src = settings.logoDataUrl;
@@ -344,13 +356,14 @@ function applyBranding() {
 }
 
 function getPrincipalUser() {
-  const targetId = PRINCIPAL_ID.toLowerCase();
-  let found = users.find(u => String(u.id).toLowerCase() === targetId && String(u.role).toLowerCase() === "principal");
-  if (!found) {
-    found = Object.assign({}, DEFAULT_PRINCIPAL);
-    setDoc(doc(db, "users", found.id), found, { merge: true }).catch(() => {});
-  }
-  return found;
+  return users.find(u => String(u.role || "").toLowerCase() === "principal" && u.id && u.pin) || null;
+}
+
+function updateFirstSetupVisibility() {
+  const box = document.getElementById("firstSetupBox");
+  if (!box) return;
+  const hasPrincipal = Boolean(getPrincipalUser());
+  box.classList.toggle("hidden", !usersLoaded || hasPrincipal);
 }
 
 function toNum(v, fb = 0) {
@@ -485,7 +498,7 @@ function syncSettingsForm() {
   draftLogoDataUrl = settings.logoDataUrl || "";
   const pUser = getPrincipalUser();
   document.getElementById("setSchoolName").value = getSchoolName();
-  document.getElementById("setPrincipalPin").value = pUser.pin || "";
+  document.getElementById("setPrincipalPin").value = (pUser && pUser.pin) ? pUser.pin : "";
   document.getElementById("setMsg").textContent = "";
 
   const prev = document.getElementById("setLogoPreview");
@@ -516,8 +529,8 @@ async function saveSchoolSetting() {
     return;
   }
 
-  const pUser = getPrincipalUser();
-  await setDoc(doc(db, "users", pUser.id), { ...pUser, pin: nPin }, { merge: true });
+  const pUser = getPrincipalUser() || me;
+  await setDoc(doc(db, "users", pUser.id), { ...pUser, pin: nPin, updatedAt: Date.now() }, { merge: true });
   await setDoc(doc(db, "settings", "global"), {
     schoolName: nName,
     logoDataUrl: draftLogoDataUrl || "",
@@ -526,6 +539,48 @@ async function saveSchoolSetting() {
 
   msgEl.style.color = "#16a34a";
   msgEl.textContent = "School setting, logo aur naya Principal PIN save ho gaya.";
+}
+
+async function completeFirstPrincipalSetup() {
+  const msgEl = document.getElementById("setupMsg");
+  if (getPrincipalUser()) {
+    updateFirstSetupVisibility();
+    msgEl.textContent = "Principal account pehle se mojood hai. Upar se login karein.";
+    return;
+  }
+
+  const name = document.getElementById("setupName").value.trim() || "Principal";
+  const id = document.getElementById("setupId").value.trim();
+  const pin = document.getElementById("setupPin").value.trim();
+  const pinConfirm = document.getElementById("setupPinConfirm").value.trim();
+
+  if (!id || id.length < 3) {
+    msgEl.textContent = "Durust Principal ID likhein (kam az kam 3 characters).";
+    return;
+  }
+  if (!pin || pin.length < 4) {
+    msgEl.textContent = "PIN kam az kam 4 characters ka likhein.";
+    return;
+  }
+  if (pin !== pinConfirm) {
+    msgEl.textContent = "Dono PIN aapas me match nahi kar rahe.";
+    return;
+  }
+
+  const principalDoc = {
+    name: name,
+    id: id,
+    role: "principal",
+    pin: pin,
+    createdAt: Date.now()
+  };
+
+  await setDoc(doc(db, "users", id), principalDoc, { merge: true });
+  msgEl.textContent = "";
+  document.getElementById("loginId").value = id;
+  document.getElementById("loginPin").value = pin;
+  document.getElementById("loginMsg").style.color = "#16a34a";
+  document.getElementById("loginMsg").textContent = "Principal ID aur PIN save ho gaya! Ab Login button dabayein.";
 }
 
 function startBulkQueue(msgText) {
@@ -583,8 +638,6 @@ function updateQueueUI() {
 }
 
 function startRealtimeSync() {
-  const targetId = PRINCIPAL_ID.toLowerCase();
-
   onSnapshot(doc(db, "settings", "global"), (snap) => {
     if (snap.exists()) {
       settings = { schoolName: DEFAULT_SCHOOL_NAME, logoDataUrl: "", ...snap.data() };
@@ -604,21 +657,9 @@ function startRealtimeSync() {
   });
 
   onSnapshot(collection(db, "users"), (snap) => {
-    const list = snap.docs.map(d => ({ ...d.data(), id: d.data().id || d.id }));
-    const foundPrincipal = list.find(u => String(u.id).toLowerCase() === targetId);
-    if (!foundPrincipal) {
-      setDoc(doc(db, "users", DEFAULT_PRINCIPAL.id), DEFAULT_PRINCIPAL, { merge: true }).catch(() => {});
-      users = [Object.assign({}, DEFAULT_PRINCIPAL), ...list];
-    } else {
-      const normalized = {
-        ...DEFAULT_PRINCIPAL,
-        ...foundPrincipal,
-        id: PRINCIPAL_ID,
-        role: "principal",
-        pin: foundPrincipal.pin || INITIAL_PRINCIPAL_PIN
-      };
-      users = list.map(u => String(u.id).toLowerCase() === targetId ? normalized : u);
-    }
+    users = snap.docs.map(d => ({ ...d.data(), id: d.data().id || d.id }));
+    usersLoaded = true;
+    updateFirstSetupVisibility();
     if (me) {
       const updatedMe = users.find(u => String(u.id).toLowerCase() === String(me.id).toLowerCase());
       if (updatedMe) me = updatedMe;
@@ -656,17 +697,19 @@ async function recordFailedAttempt(msgEl, baseMsg) {
     security.lockUntil = Date.now() + 60000;
     security.failedAttempts = 0;
     await setDoc(doc(db, "security", "global"), security, { merge: true }).catch(() => {});
+    msgEl.style.color = "#dc2626";
     msgEl.textContent = "5 ghalat koshishon ke baad login 1 minute ke liye lock ho gaya hai.";
     return;
   }
   await setDoc(doc(db, "security", "global"), security, { merge: true }).catch(() => {});
+  msgEl.style.color = "#dc2626";
   msgEl.textContent = baseMsg;
 }
 
 async function doLogin() {
   const msg = document.getElementById("loginMsg");
+  msg.style.color = "#dc2626";
   const now = Date.now();
-  const targetId = PRINCIPAL_ID.toLowerCase();
 
   if (security.lockUntil && now < security.lockUntil) {
     const remSec = Math.ceil((security.lockUntil - now) / 1000);
@@ -683,7 +726,8 @@ async function doLogin() {
     return;
   }
 
-  if (r !== "principal" && id.toLowerCase() === targetId) {
+  const pUser = getPrincipalUser();
+  if (pUser && r !== "principal" && id.toLowerCase() === String(pUser.id).toLowerCase()) {
     await recordFailedAttempt(msg, "Principal ID sirf Principal role ke liye mehdood hai.");
     return;
   }
@@ -694,7 +738,7 @@ async function doLogin() {
   );
 
   if (!found) {
-    await recordFailedAttempt(msg, `Ye ID is role ke sath mojood nahi hai (Principal ID: ${PRINCIPAL_ID}).`);
+    await recordFailedAttempt(msg, "Ye ID is role ke sath mojood nahi hai.");
     return;
   }
   if (String(found.pin || "").trim() !== pin) {
@@ -738,6 +782,7 @@ function logout() {
   document.getElementById("loginId").value = "";
   document.getElementById("loginPin").value = "";
   document.getElementById("loginMsg").textContent = "";
+  updateFirstSetupVisibility();
 }
 
 function showTab(tabId) {
@@ -907,10 +952,6 @@ async function addUser() {
 
   if (!n || !id || !pin) {
     alert("Naam, ID aur PIN teeno likhein.");
-    return;
-  }
-  if (id.toLowerCase() === PRINCIPAL_ID.toLowerCase()) {
-    alert("Ye ID reserved hai.");
     return;
   }
   if (users.some(u => String(u.id).toLowerCase() === id.toLowerCase())) {
@@ -1086,7 +1127,7 @@ function render() {
       `<div class="row">
         <b>${u.name}</b> - ID: <b>${u.id}</b> | Role: ${u.role} | PIN: ••••<br>
         <button type="button" class="act-pin" data-uid="${u.id}" style="margin-top:6px">PIN Badlein</button>
-        ${String(u.id).toUpperCase() !== PRINCIPAL_ID ? ` <button type="button" class="red act-del-u" data-uid="${u.id}" style="margin-top:6px">Delete</button>` : ""}
+        ${String(u.role || "").toLowerCase() !== "principal" ? ` <button type="button" class="red act-del-u" data-uid="${u.id}" style="margin-top:6px">Delete</button>` : ""}
       </div>`
     ).join("");
   }
@@ -1096,6 +1137,7 @@ document.getElementById("loginBtn").addEventListener("click", doLogin);
 document.getElementById("loginPin").addEventListener("keydown", function(e) {
   if (e.key === "Enter") doLogin();
 });
+document.getElementById("saveSetupBtn").addEventListener("click", completeFirstPrincipalSetup);
 document.getElementById("logoutBtn").addEventListener("click", logout);
 document.querySelectorAll(".tabs button").forEach(b => {
   b.addEventListener("click", function() { showTab(this.getAttribute("data-tab")); });
@@ -1293,11 +1335,16 @@ document.getElementById("app").addEventListener("click", async function(e) {
     if (!cleanPin) { alert("PIN khali nahi ho sakta."); return; }
     await setDoc(doc(db, "users", uid), { pin: cleanPin, updatedAt: Date.now() }, { merge: true });
     alert("PIN update ho gaya.");
-  } else if (t.classList.contains("act-del-u") && me && me.role === "principal" && String(uid).toUpperCase() !== PRINCIPAL_ID) {
+  } else if (t.classList.contains("act-del-u") && me && me.role === "principal" && String(uRole(uid)).toLowerCase() !== "principal") {
     if (!confirm("Delete User?")) return;
     await deleteDoc(doc(db, "users", uid));
   }
 });
+
+function uRole(uid) {
+  const found = users.find(u => String(u.id) === String(uid));
+  return found ? found.role : "";
+}
 
 applyBranding();
 startRealtimeSync();
