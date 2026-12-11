@@ -48,7 +48,7 @@
     <h1 id="headerTitle">🏫 The Genius School App</h1>
     <div id="headerSubLine" class="brandSubLine">digitalize way to education</div>
   </div>
-  <span id="syncStatus" class="syncBadge">☁️ Firestore Live</span>
+  <span id="syncStatus" class="syncBadge">☁️ Supabase Live</span>
 </div>
 
 <!-- LOGIN -->
@@ -285,32 +285,18 @@
 </div>
 
 <script type="module">
-import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
-import {
-  getFirestore,
-  collection,
-  doc,
-  setDoc,
-  deleteDoc,
-  onSnapshot
-} from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+
+const SUPABASE_URL = "https://wnemcjhavsdcwoyaeyex.supabase.co";
+const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InduZW1jamhhdnNkY3dveWFleWV4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY4OTQ1NjUsImV4cCI6MjExMjQ3MDU2NX0.12gknNNenbzje-HMUN-7uofVfO68ZJkdpCDIcDmz_no";
 
 const DEFAULT_SCHOOL_NAME = "The Genius School";
 const HEADER_TOP_TEXT = "My Lord, Increase me in Knowledge";
 const HEADER_SUB_TEXT = "digitalize way to education";
 
-const firebaseConfig = {
-  apiKey: "AIzaSyCS95kR3hcMnH3ECk__JMZme31HGNhdVfQ",
-  authDomain: "the-genius-school-d04ea.firebaseapp.com",
-  projectId: "the-genius-school-d04ea",
-  storageBucket: "the-genius-school-d04ea.firebasestorage.app",
-  messagingSenderId: "1003269818944",
-  appId: "1:1003269818944:web:c4b7de80b1c433ecefada5",
-  measurementId: "G-J8ELV516QE"
-};
-
-const app = initializeApp(firebaseConfig);
-const db = getFirestore(app);
+const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+  auth: { persistSession: false, autoRefreshToken: false }
+});
 
 let me = null;
 let usersLoaded = false;
@@ -333,6 +319,26 @@ function setSyncBadge(text, ok = true) {
   syncEl.textContent = text;
   syncEl.style.background = ok ? "#dcfce7" : "#fee2e2";
   syncEl.style.color = ok ? "#166534" : "#991b1b";
+}
+
+async function upsertRow(table, pkCol, pkVal, payload, tsCol, tsVal) {
+  const row = { [pkCol]: String(pkVal), data: payload };
+  if (tsCol) row[tsCol] = tsVal || Date.now();
+  const { error } = await sb.from(table).upsert(row, { onConflict: pkCol });
+  if (error) {
+    setSyncBadge("⚠️ Sync Error", false);
+    throw error;
+  }
+  setSyncBadge("☁️ Supabase Live");
+}
+
+async function deleteRow(table, pkCol, pkVal) {
+  const { error } = await sb.from(table).delete().eq(pkCol, String(pkVal));
+  if (error) {
+    setSyncBadge("⚠️ Sync Error", false);
+    throw error;
+  }
+  setSyncBadge("☁️ Supabase Live");
 }
 
 function getSchoolName() {
@@ -530,15 +536,22 @@ async function saveSchoolSetting() {
   }
 
   const pUser = getPrincipalUser() || me;
-  await setDoc(doc(db, "users", pUser.id), { ...pUser, pin: nPin, updatedAt: Date.now() }, { merge: true });
-  await setDoc(doc(db, "settings", "global"), {
+  const updatedUser = { ...pUser, pin: nPin, updatedAt: Date.now() };
+  const updatedSettings = {
     schoolName: nName,
     logoDataUrl: draftLogoDataUrl || "",
     updatedAt: Date.now()
-  }, { merge: true });
+  };
 
-  msgEl.style.color = "#16a34a";
-  msgEl.textContent = "School setting, logo aur naya Principal PIN save ho gaya.";
+  try {
+    await upsertRow("users", "id", pUser.id, updatedUser);
+    await upsertRow("settings", "id", "global", updatedSettings, "updated_at", updatedSettings.updatedAt);
+    msgEl.style.color = "#16a34a";
+    msgEl.textContent = "School setting, logo aur naya Principal PIN save ho gaya.";
+  } catch (err) {
+    msgEl.style.color = "#dc2626";
+    msgEl.textContent = "Save karne me masla aaya: " + (err.message || "Supabase error");
+  }
 }
 
 async function completeFirstPrincipalSetup() {
@@ -575,12 +588,16 @@ async function completeFirstPrincipalSetup() {
     createdAt: Date.now()
   };
 
-  await setDoc(doc(db, "users", id), principalDoc, { merge: true });
-  msgEl.textContent = "";
-  document.getElementById("loginId").value = id;
-  document.getElementById("loginPin").value = pin;
-  document.getElementById("loginMsg").style.color = "#16a34a";
-  document.getElementById("loginMsg").textContent = "Principal ID aur PIN save ho gaya! Ab Login button dabayein.";
+  try {
+    await upsertRow("users", "id", id, principalDoc, "created_at", principalDoc.createdAt);
+    msgEl.textContent = "";
+    document.getElementById("loginId").value = id;
+    document.getElementById("loginPin").value = pin;
+    document.getElementById("loginMsg").style.color = "#16a34a";
+    document.getElementById("loginMsg").textContent = "Principal ID aur PIN save ho gaya! Ab Login button dabayein.";
+  } catch (err) {
+    msgEl.textContent = "Setup save nahi ho saka: " + (err.message || "Supabase error");
+  }
 }
 
 function startBulkQueue(msgText) {
@@ -637,58 +654,69 @@ function updateQueueUI() {
     `Mojooda Number: ${item.name} (${item.sid}) - ${item.phone}`;
 }
 
+async function refreshAllData() {
+  const [setRes, secRes, usrRes, stuRes, papRes, ntcRes, msgRes] = await Promise.all([
+    sb.from("settings").select("*").eq("id", "global").maybeSingle(),
+    sb.from("security").select("*").eq("id", "global").maybeSingle(),
+    sb.from("users").select("*"),
+    sb.from("students").select("*"),
+    sb.from("papers").select("*"),
+    sb.from("notices").select("*"),
+    sb.from("messages").select("*")
+  ]);
+
+  const anyErr = setRes.error || secRes.error || usrRes.error || stuRes.error || papRes.error || ntcRes.error || msgRes.error;
+  if (anyErr) {
+    setSyncBadge("⚠️ Sync Error", false);
+    return;
+  }
+  setSyncBadge("☁️ Supabase Live");
+
+  if (setRes.data && setRes.data.data) {
+    settings = { schoolName: DEFAULT_SCHOOL_NAME, logoDataUrl: "", ...setRes.data.data };
+    applyBranding();
+  } else {
+    upsertRow("settings", "id", "global", settings, "updated_at", Date.now()).catch(() => {});
+  }
+
+  if (secRes.data && secRes.data.data) {
+    security = { failedAttempts: 0, lockUntil: 0, lastPrincipalLogin: "", ...secRes.data.data };
+  }
+
+  users = (usrRes.data || []).map(r => ({ ...(r.data || {}), id: (r.data && r.data.id) || r.id }));
+  usersLoaded = true;
+  updateFirstSetupVisibility();
+  if (me) {
+    const updatedMe = users.find(u => String(u.id).toLowerCase() === String(me.id).toLowerCase());
+    if (updatedMe) me = updatedMe;
+  }
+
+  students = (stuRes.data || []).map(r => ({ ...(r.data || {}), sid: (r.data && r.data.sid) || r.sid }));
+  papers = (papRes.data || []).map(r => ({ ...(r.data || {}), id: (r.data && r.data.id) || r.id }))
+    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  notices = (ntcRes.data || []).map(r => ({ ...(r.data || {}), id: (r.data && r.data.id) || r.id }))
+    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  simpleMsgs = (msgRes.data || []).map(r => ({ ...(r.data || {}), id: (r.data && r.data.id) || r.id }))
+    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+
+  render();
+}
+
 function startRealtimeSync() {
-  onSnapshot(doc(db, "settings", "global"), (snap) => {
-    if (snap.exists()) {
-      settings = { schoolName: DEFAULT_SCHOOL_NAME, logoDataUrl: "", ...snap.data() };
-      applyBranding();
-      render();
-    } else {
-      setDoc(doc(db, "settings", "global"), settings, { merge: true }).catch(() => {});
-    }
-    setSyncBadge("☁️ Firestore Live");
-  }, () => setSyncBadge("⚠️ Sync Error", false));
+  refreshAllData();
 
-  onSnapshot(doc(db, "security", "global"), (snap) => {
-    if (snap.exists()) {
-      security = { failedAttempts: 0, lockUntil: 0, lastPrincipalLogin: "", ...snap.data() };
-      render();
-    }
-  });
-
-  onSnapshot(collection(db, "users"), (snap) => {
-    users = snap.docs.map(d => ({ ...d.data(), id: d.data().id || d.id }));
-    usersLoaded = true;
-    updateFirstSetupVisibility();
-    if (me) {
-      const updatedMe = users.find(u => String(u.id).toLowerCase() === String(me.id).toLowerCase());
-      if (updatedMe) me = updatedMe;
-    }
-    render();
-  });
-
-  onSnapshot(collection(db, "students"), (snap) => {
-    students = snap.docs.map(d => ({ ...d.data(), sid: d.data().sid || d.id }));
-    render();
-  });
-
-  onSnapshot(collection(db, "papers"), (snap) => {
-    papers = snap.docs.map(d => ({ ...d.data(), id: d.data().id || d.id }))
-      .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-    render();
-  });
-
-  onSnapshot(collection(db, "notices"), (snap) => {
-    notices = snap.docs.map(d => ({ ...d.data(), id: d.data().id || d.id }))
-      .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-    render();
-  });
-
-  onSnapshot(collection(db, "messages"), (snap) => {
-    simpleMsgs = snap.docs.map(d => ({ ...d.data(), id: d.data().id || d.id }))
-      .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-    render();
-  });
+  sb.channel("genius-school-realtime")
+    .on("postgres_changes", { event: "*", schema: "public", table: "settings" }, refreshAllData)
+    .on("postgres_changes", { event: "*", schema: "public", table: "security" }, refreshAllData)
+    .on("postgres_changes", { event: "*", schema: "public", table: "users" }, refreshAllData)
+    .on("postgres_changes", { event: "*", schema: "public", table: "students" }, refreshAllData)
+    .on("postgres_changes", { event: "*", schema: "public", table: "papers" }, refreshAllData)
+    .on("postgres_changes", { event: "*", schema: "public", table: "notices" }, refreshAllData)
+    .on("postgres_changes", { event: "*", schema: "public", table: "messages" }, refreshAllData)
+    .subscribe((status) => {
+      if (status === "SUBSCRIBED") setSyncBadge("☁️ Supabase Live");
+      else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") setSyncBadge("⚠️ Sync Error", false);
+    });
 }
 
 async function recordFailedAttempt(msgEl, baseMsg) {
@@ -696,12 +724,12 @@ async function recordFailedAttempt(msgEl, baseMsg) {
   if (security.failedAttempts >= 5) {
     security.lockUntil = Date.now() + 60000;
     security.failedAttempts = 0;
-    await setDoc(doc(db, "security", "global"), security, { merge: true }).catch(() => {});
+    await upsertRow("security", "id", "global", security, "updated_at", Date.now()).catch(() => {});
     msgEl.style.color = "#dc2626";
     msgEl.textContent = "5 ghalat koshishon ke baad login 1 minute ke liye lock ho gaya hai.";
     return;
   }
-  await setDoc(doc(db, "security", "global"), security, { merge: true }).catch(() => {});
+  await upsertRow("security", "id", "global", security, "updated_at", Date.now()).catch(() => {});
   msgEl.style.color = "#dc2626";
   msgEl.textContent = baseMsg;
 }
@@ -751,7 +779,7 @@ async function doLogin() {
   if (found.role === "principal") {
     security.lastPrincipalLogin = new Date().toLocaleString();
   }
-  await setDoc(doc(db, "security", "global"), security, { merge: true }).catch(() => {});
+  await upsertRow("security", "id", "global", security, "updated_at", Date.now()).catch(() => {});
 
   me = found;
   msg.textContent = "";
@@ -814,14 +842,21 @@ async function addStudent() {
   if (isNaN(fee) || fee < 0) { msg.style.color = "#dc2626"; msg.textContent = "Fees durust number me likhein."; return; }
   if (students.some(s => String(s.sid).toLowerCase() === sid.toLowerCase())) { msg.style.color = "#dc2626"; msg.textContent = "Ye ID pehle se hai."; return; }
 
-  await setDoc(doc(db, "students", sid), {
+  const rec = {
     name: n, sid: sid, cls: cls, pid: pid, phone: ph,
     fee: fee, paid: 0, present: false, marks: "", updatedAt: Date.now()
-  });
+  };
 
-  ["sName", "sId", "sClass", "sPid", "sPhone", "sFee"].forEach(id => { document.getElementById(id).value = ""; });
-  msg.style.color = "#16a34a";
-  msg.textContent = "Firestore me save ho gaya.";
+  try {
+    await upsertRow("students", "sid", sid, rec, "updated_at", rec.updatedAt);
+    ["sName", "sId", "sClass", "sPid", "sPhone", "sFee"].forEach(id => { document.getElementById(id).value = ""; });
+    msg.style.color = "#16a34a";
+    msg.textContent = "Supabase me save ho gaya.";
+    await refreshAllData();
+  } catch (err) {
+    msg.style.color = "#dc2626";
+    msg.textContent = "Save nahi ho saka: " + (err.message || "Supabase error");
+  }
 }
 
 async function addPaper() {
@@ -851,7 +886,7 @@ async function addPaper() {
     };
   }
 
-  await setDoc(doc(db, "papers", id), {
+  const rec = {
     id: id,
     type: pType,
     title: title,
@@ -861,12 +896,19 @@ async function addPaper() {
     details: details,
     attachment: attMeta,
     createdAt: Date.now()
-  });
+  };
 
-  ["pTitle", "pClass", "pSid", "pDate", "pDetails"].forEach(x => { document.getElementById(x).value = ""; });
-  clearDraftFile("paper");
-  msg.style.color = "#16a34a";
-  msg.textContent = pType + " save ho gaya.";
+  try {
+    await upsertRow("papers", "id", id, rec, "created_at", rec.createdAt);
+    ["pTitle", "pClass", "pSid", "pDate", "pDetails"].forEach(x => { document.getElementById(x).value = ""; });
+    clearDraftFile("paper");
+    msg.style.color = "#16a34a";
+    msg.textContent = pType + " save ho gaya.";
+    await refreshAllData();
+  } catch (err) {
+    msg.style.color = "#dc2626";
+    msg.textContent = "Save nahi ho saka: " + (err.message || "Supabase error");
+  }
 }
 
 async function addNotice() {
@@ -889,7 +931,7 @@ async function addNotice() {
   }
 
   const id = "NTC-" + Date.now();
-  await setDoc(doc(db, "notices", id), {
+  const rec = {
     id: id,
     mode: mode,
     targetSid: targetSid,
@@ -897,12 +939,19 @@ async function addNotice() {
     body: body,
     createdAt: Date.now(),
     dateText: new Date().toLocaleDateString()
-  });
+  };
 
-  document.getElementById("nTitle").value = "";
-  document.getElementById("nBody").value = "";
-  msg.style.color = "#16a34a";
-  msg.textContent = mode === "all" ? "Sab ke liye Notice save ho gaya." : "Selected ke liye Notice save ho gaya.";
+  try {
+    await upsertRow("notices", "id", id, rec, "created_at", rec.createdAt);
+    document.getElementById("nTitle").value = "";
+    document.getElementById("nBody").value = "";
+    msg.style.color = "#16a34a";
+    msg.textContent = mode === "all" ? "Sab ke liye Notice save ho gaya." : "Selected ke liye Notice save ho gaya.";
+    await refreshAllData();
+  } catch (err) {
+    msg.style.color = "#dc2626";
+    msg.textContent = "Save nahi ho saka: " + (err.message || "Supabase error");
+  }
 }
 
 async function addSimpleMsg() {
@@ -928,19 +977,26 @@ async function addSimpleMsg() {
     };
   }
 
-  await setDoc(doc(db, "messages", id), {
+  const rec = {
     id: id,
     targetSid: targetSid,
     text: text,
     createdAt: Date.now(),
     dateText: new Date().toLocaleDateString(),
     attachment: attMeta
-  });
+  };
 
-  document.getElementById("mText").value = "";
-  clearDraftFile("msg");
-  msg.style.color = "#16a34a";
-  msg.textContent = "Simple message save ho gaya.";
+  try {
+    await upsertRow("messages", "id", id, rec, "created_at", rec.createdAt);
+    document.getElementById("mText").value = "";
+    clearDraftFile("msg");
+    msg.style.color = "#16a34a";
+    msg.textContent = "Simple message save ho gaya.";
+    await refreshAllData();
+  } catch (err) {
+    msg.style.color = "#dc2626";
+    msg.textContent = "Save nahi ho saka: " + (err.message || "Supabase error");
+  }
 }
 
 async function addUser() {
@@ -959,9 +1015,15 @@ async function addUser() {
     return;
   }
 
-  await setDoc(doc(db, "users", id), { name: n, id: id, role: r, pin: pin, createdAt: Date.now() });
-  ["uName", "uId", "uPin"].forEach(x => { document.getElementById(x).value = ""; });
-  alert("User ban gaya! ID: " + id);
+  const rec = { name: n, id: id, role: r, pin: pin, createdAt: Date.now() };
+  try {
+    await upsertRow("users", "id", id, rec, "created_at", rec.createdAt);
+    ["uName", "uId", "uPin"].forEach(x => { document.getElementById(x).value = ""; });
+    alert("User ban gaya! ID: " + id);
+    await refreshAllData();
+  } catch (err) {
+    alert("User nahi ban saka: " + (err.message || "Supabase error"));
+  }
 }
 
 function populateStudentDropdowns() {
@@ -1227,24 +1289,25 @@ document.getElementById("restoreFile").addEventListener("change", async function
   try {
     const d = JSON.parse(await f.text());
     if (Array.isArray(d.students)) {
-      for (const s of d.students) if (s.sid) await setDoc(doc(db, "students", s.sid), s, { merge: true });
+      for (const s of d.students) if (s.sid) await upsertRow("students", "sid", s.sid, s, "updated_at", Date.now());
     }
     if (Array.isArray(d.users)) {
-      for (const u of d.users) if (u.id) await setDoc(doc(db, "users", u.id), u, { merge: true });
+      for (const u of d.users) if (u.id) await upsertRow("users", "id", u.id, u, "created_at", u.createdAt || Date.now());
     }
     if (Array.isArray(d.papers)) {
-      for (const p of d.papers) if (p.id) await setDoc(doc(db, "papers", p.id), p, { merge: true });
+      for (const p of d.papers) if (p.id) await upsertRow("papers", "id", p.id, p, "created_at", p.createdAt || Date.now());
     }
     if (Array.isArray(d.notices)) {
-      for (const n of d.notices) if (n.id) await setDoc(doc(db, "notices", n.id), n, { merge: true });
+      for (const n of d.notices) if (n.id) await upsertRow("notices", "id", n.id, n, "created_at", n.createdAt || Date.now());
     }
     if (Array.isArray(d.simpleMsgs)) {
-      for (const m of d.simpleMsgs) if (m.id) await setDoc(doc(db, "messages", m.id), m, { merge: true });
+      for (const m of d.simpleMsgs) if (m.id) await upsertRow("messages", "id", m.id, m, "created_at", m.createdAt || Date.now());
     }
     if (d.settings && typeof d.settings === "object") {
-      await setDoc(doc(db, "settings", "global"), d.settings, { merge: true });
+      await upsertRow("settings", "id", "global", d.settings, "updated_at", Date.now());
     }
-    alert("Full backup Firestore me restore ho gaya.");
+    await refreshAllData();
+    alert("Full backup Supabase me restore ho gaya.");
   } catch (err) {
     alert("File durust nahi hai.");
   }
@@ -1267,16 +1330,19 @@ document.getElementById("app").addEventListener("click", async function(e) {
     const nCls = prompt("Nayi Class:", s.cls || ""); if (nCls === null) return;
     const nPid = prompt("Nayi Parent ID:", s.pid || ""); if (nPid === null) return;
     const nPh = prompt("Naya WhatsApp Number:", s.phone || ""); if (nPh === null) return;
-    await setDoc(doc(db, "students", sid), {
-      cls: nCls.trim(), pid: nPid.trim(), phone: nPh.trim(), updatedAt: Date.now()
-    }, { merge: true });
+    const upd = { ...s, cls: nCls.trim(), pid: nPid.trim(), phone: nPh.trim(), updatedAt: Date.now() };
+    await upsertRow("students", "sid", sid, upd, "updated_at", upd.updatedAt);
+    await refreshAllData();
   } else if (t.classList.contains("act-del-stud") && me && me.role === "principal") {
     if (!confirm("Delete karein?")) return;
-    await deleteDoc(doc(db, "students", sid));
+    await deleteRow("students", "sid", sid);
+    await refreshAllData();
   } else if (t.classList.contains("act-toggle-p") && canEdit()) {
     const s = students.find(x => x.sid === sid);
     if (!s) return;
-    await setDoc(doc(db, "students", sid), { present: !s.present, updatedAt: Date.now() }, { merge: true });
+    const upd = { ...s, present: !s.present, updatedAt: Date.now() };
+    await upsertRow("students", "sid", sid, upd, "updated_at", upd.updatedAt);
+    await refreshAllData();
   } else if (t.classList.contains("act-add-fee") && canEdit()) {
     const a = prompt("Kitni fees jama karni hai?");
     if (a === null || a.trim() === "") return;
@@ -1284,7 +1350,9 @@ document.getElementById("app").addEventListener("click", async function(e) {
     if (isNaN(amt) || amt <= 0) { alert("Durust raqam likhein."); return; }
     const s = students.find(x => x.sid === sid);
     if (!s) return;
-    await setDoc(doc(db, "students", sid), { paid: Math.max(0, toNum(s.paid)) + amt, updatedAt: Date.now() }, { merge: true });
+    const upd = { ...s, paid: Math.max(0, toNum(s.paid)) + amt, updatedAt: Date.now() };
+    await upsertRow("students", "sid", sid, upd, "updated_at", upd.updatedAt);
+    await refreshAllData();
   } else if (t.classList.contains("act-edit-fee") && me && me.role === "principal") {
     const a = prompt("Kul nayi fees:");
     if (a === null || a.trim() === "") return;
@@ -1292,7 +1360,9 @@ document.getElementById("app").addEventListener("click", async function(e) {
     if (isNaN(nf) || nf < 0) { alert("Durust fees likhein."); return; }
     const s = students.find(x => x.sid === sid);
     if (!s) return;
-    await setDoc(doc(db, "students", sid), { fee: nf, updatedAt: Date.now() }, { merge: true });
+    const upd = { ...s, fee: nf, updatedAt: Date.now() };
+    await upsertRow("students", "sid", sid, upd, "updated_at", upd.updatedAt);
+    await refreshAllData();
   } else if (t.classList.contains("act-set-marks") && canEdit()) {
     const m = prompt("Paper ke numbers (0-100):");
     if (m === null || m.trim() === "") return;
@@ -1300,7 +1370,9 @@ document.getElementById("app").addEventListener("click", async function(e) {
     if (isNaN(num) || num < 0 || num > 100) { alert("Number 0 se 100 ke darmiyan hon."); return; }
     const s = students.find(x => x.sid === sid);
     if (!s) return;
-    await setDoc(doc(db, "students", sid), { marks: num, updatedAt: Date.now() }, { merge: true });
+    const upd = { ...s, marks: num, updatedAt: Date.now() };
+    await upsertRow("students", "sid", sid, upd, "updated_at", upd.updatedAt);
+    await refreshAllData();
   } else if (t.classList.contains("act-wa-sid") && canEdit()) {
     const s = students.find(x => String(x.sid).toLowerCase() === String(sid).toLowerCase());
     const msg = decodeURIComponent(t.getAttribute("data-msg") || "");
@@ -1320,12 +1392,15 @@ document.getElementById("app").addEventListener("click", async function(e) {
     shareFileOrAlert(fkey, msg);
   } else if (t.classList.contains("act-del-paper") && canEdit()) {
     delete sessionFiles[pid];
-    await deleteDoc(doc(db, "papers", pid));
+    await deleteRow("papers", "id", pid);
+    await refreshAllData();
   } else if (t.classList.contains("act-del-notice") && canEdit()) {
-    await deleteDoc(doc(db, "notices", nid));
+    await deleteRow("notices", "id", nid);
+    await refreshAllData();
   } else if (t.classList.contains("act-del-msg") && canEdit()) {
     delete sessionFiles[mid];
-    await deleteDoc(doc(db, "messages", mid));
+    await deleteRow("messages", "id", mid);
+    await refreshAllData();
   } else if (t.classList.contains("act-pin") && me && me.role === "principal") {
     const u = users.find(x => x.id === uid);
     if (!u) return;
@@ -1333,11 +1408,14 @@ document.getElementById("app").addEventListener("click", async function(e) {
     if (np === null) return;
     const cleanPin = np.trim();
     if (!cleanPin) { alert("PIN khali nahi ho sakta."); return; }
-    await setDoc(doc(db, "users", uid), { pin: cleanPin, updatedAt: Date.now() }, { merge: true });
+    const upd = { ...u, pin: cleanPin, updatedAt: Date.now() };
+    await upsertRow("users", "id", uid, upd);
     alert("PIN update ho gaya.");
+    await refreshAllData();
   } else if (t.classList.contains("act-del-u") && me && me.role === "principal" && String(uRole(uid)).toLowerCase() !== "principal") {
     if (!confirm("Delete User?")) return;
-    await deleteDoc(doc(db, "users", uid));
+    await deleteRow("users", "id", uid);
+    await refreshAllData();
   }
 });
 
