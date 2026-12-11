@@ -66,7 +66,7 @@
   <input id="loginId" type="text" placeholder="Apni ID likhein">
 
   <label class="small">PIN</label>
-  <input id="loginPin" type="password" placeholder="Enter Principal PIN">
+  <input id="loginPin" type="password" placeholder="Enter PIN">
 
   <button type="button" id="loginBtn" class="btn green">Login</button>
 
@@ -290,6 +290,8 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 const SUPABASE_URL = "https://wnemcjhavsdcwoyaeyex.supabase.co";
 const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InduZW1jamhhdnNkY3dveWFleWV4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY4OTQ1NjUsImV4cCI6MjExMjQ3MDU2NX0.12gknNNenbzje-HMUN-7uofVfO68ZJkdpCDIcDmz_no";
 
+const STORE_TABLE = "app_store";
+const STORE_ROW_ID = "genius_school_main";
 const DEFAULT_SCHOOL_NAME = "The Genius School";
 const HEADER_TOP_TEXT = "My Lord, Increase me in Knowledge";
 const HEADER_SUB_TEXT = "digitalize way to education";
@@ -299,7 +301,7 @@ const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
 });
 
 let me = null;
-let usersLoaded = false;
+let storeLoaded = false;
 let waQueue = { items: [], index: 0, msg: "" };
 let draftPaperFile = null;
 let draftMsgFile = null;
@@ -319,26 +321,6 @@ function setSyncBadge(text, ok = true) {
   syncEl.textContent = text;
   syncEl.style.background = ok ? "#dcfce7" : "#fee2e2";
   syncEl.style.color = ok ? "#166534" : "#991b1b";
-}
-
-async function upsertRow(table, pkCol, pkVal, payload, tsCol, tsVal) {
-  const row = { [pkCol]: String(pkVal), data: payload };
-  if (tsCol) row[tsCol] = tsVal || Date.now();
-  const { error } = await sb.from(table).upsert(row, { onConflict: pkCol });
-  if (error) {
-    setSyncBadge("⚠️ Sync Error", false);
-    throw error;
-  }
-  setSyncBadge("☁️ Supabase Live");
-}
-
-async function deleteRow(table, pkCol, pkVal) {
-  const { error } = await sb.from(table).delete().eq(pkCol, String(pkVal));
-  if (error) {
-    setSyncBadge("⚠️ Sync Error", false);
-    throw error;
-  }
-  setSyncBadge("☁️ Supabase Live");
 }
 
 function getSchoolName() {
@@ -362,14 +344,17 @@ function applyBranding() {
 }
 
 function getPrincipalUser() {
-  return users.find(u => String(u.role || "").toLowerCase() === "principal" && u.id && u.pin) || null;
+  return users.find(u => {
+    const r = String(u.role || "").toLowerCase();
+    return r === "principal" && u.id && u.pin;
+  }) || null;
 }
 
 function updateFirstSetupVisibility() {
   const box = document.getElementById("firstSetupBox");
   if (!box) return;
   const hasPrincipal = Boolean(getPrincipalUser());
-  box.classList.toggle("hidden", !usersLoaded || hasPrincipal);
+  box.classList.toggle("hidden", !storeLoaded || hasPrincipal);
 }
 
 function toNum(v, fb = 0) {
@@ -520,6 +505,32 @@ function syncSettingsForm() {
   }
 }
 
+async function persistPayloadToSupabase() {
+  const payloadObj = {
+    users: users,
+    students: students,
+    papers: papers,
+    notices: notices,
+    simpleMsgs: simpleMsgs,
+    settings: settings,
+    security: security
+  };
+
+  const { error } = await sb
+    .from(STORE_TABLE)
+    .upsert({
+      id: STORE_ROW_ID,
+      payload: payloadObj,
+      updated_at: new Date().toISOString()
+    }, { onConflict: "id" });
+
+  if (error) {
+    setSyncBadge("⚠️ Sync Error", false);
+    throw error;
+  }
+  setSyncBadge("☁️ Supabase Live");
+}
+
 async function saveSchoolSetting() {
   if (!me || me.role !== "principal") {
     alert("School setting sirf Principal badal sakte hain.");
@@ -536,16 +547,16 @@ async function saveSchoolSetting() {
   }
 
   const pUser = getPrincipalUser() || me;
-  const updatedUser = { ...pUser, pin: nPin, updatedAt: Date.now() };
-  const updatedSettings = {
+  users = users.map(u => String(u.id) === String(pUser.id) ? { ...u, role: "principal", pin: nPin, updatedAt: Date.now() } : u);
+  settings = {
     schoolName: nName,
     logoDataUrl: draftLogoDataUrl || "",
     updatedAt: Date.now()
   };
 
   try {
-    await upsertRow("users", "id", pUser.id, updatedUser);
-    await upsertRow("settings", "id", "global", updatedSettings, "updated_at", updatedSettings.updatedAt);
+    await persistPayloadToSupabase();
+    applyBranding();
     msgEl.style.color = "#16a34a";
     msgEl.textContent = "School setting, logo aur naya Principal PIN save ho gaya.";
   } catch (err) {
@@ -580,21 +591,22 @@ async function completeFirstPrincipalSetup() {
     return;
   }
 
-  const principalDoc = {
+  users.push({
     name: name,
     id: id,
     role: "principal",
     pin: pin,
     createdAt: Date.now()
-  };
+  });
 
   try {
-    await upsertRow("users", "id", id, principalDoc, "created_at", principalDoc.createdAt);
+    await persistPayloadToSupabase();
     msgEl.textContent = "";
     document.getElementById("loginId").value = id;
     document.getElementById("loginPin").value = pin;
     document.getElementById("loginMsg").style.color = "#16a34a";
     document.getElementById("loginMsg").textContent = "Principal ID aur PIN save ho gaya! Ab Login button dabayein.";
+    updateFirstSetupVisibility();
   } catch (err) {
     msgEl.textContent = "Setup save nahi ho saka: " + (err.message || "Supabase error");
   }
@@ -655,49 +667,44 @@ function updateQueueUI() {
 }
 
 async function refreshAllData() {
-  const [setRes, secRes, usrRes, stuRes, papRes, ntcRes, msgRes] = await Promise.all([
-    sb.from("settings").select("*").eq("id", "global").maybeSingle(),
-    sb.from("security").select("*").eq("id", "global").maybeSingle(),
-    sb.from("users").select("*"),
-    sb.from("students").select("*"),
-    sb.from("papers").select("*"),
-    sb.from("notices").select("*"),
-    sb.from("messages").select("*")
-  ]);
+  const { data, error } = await sb
+    .from(STORE_TABLE)
+    .select("id, payload")
+    .eq("id", STORE_ROW_ID)
+    .maybeSingle();
 
-  const anyErr = setRes.error || secRes.error || usrRes.error || stuRes.error || papRes.error || ntcRes.error || msgRes.error;
-  if (anyErr) {
+  if (error) {
     setSyncBadge("⚠️ Sync Error", false);
     return;
   }
   setSyncBadge("☁️ Supabase Live");
 
-  if (setRes.data && setRes.data.data) {
-    settings = { schoolName: DEFAULT_SCHOOL_NAME, logoDataUrl: "", ...setRes.data.data };
-    applyBranding();
+  const p = (data && data.payload && typeof data.payload === "object") ? data.payload : {};
+
+  users = Array.isArray(p.users) ? p.users : [];
+  students = Array.isArray(p.students) ? p.students : [];
+  papers = Array.isArray(p.papers) ? p.papers.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)) : [];
+  notices = Array.isArray(p.notices) ? p.notices.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)) : [];
+  simpleMsgs = Array.isArray(p.simpleMsgs) ? p.simpleMsgs.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)) : [];
+
+  if (p.settings && typeof p.settings === "object") {
+    settings = { schoolName: DEFAULT_SCHOOL_NAME, logoDataUrl: "", ...p.settings };
   } else {
-    upsertRow("settings", "id", "global", settings, "updated_at", Date.now()).catch(() => {});
+    settings = { schoolName: DEFAULT_SCHOOL_NAME, logoDataUrl: "" };
+  }
+  applyBranding();
+
+  if (p.security && typeof p.security === "object") {
+    security = { failedAttempts: 0, lockUntil: 0, lastPrincipalLogin: "", ...p.security };
   }
 
-  if (secRes.data && secRes.data.data) {
-    security = { failedAttempts: 0, lockUntil: 0, lastPrincipalLogin: "", ...secRes.data.data };
-  }
-
-  users = (usrRes.data || []).map(r => ({ ...(r.data || {}), id: (r.data && r.data.id) || r.id }));
-  usersLoaded = true;
+  storeLoaded = true;
   updateFirstSetupVisibility();
+
   if (me) {
     const updatedMe = users.find(u => String(u.id).toLowerCase() === String(me.id).toLowerCase());
     if (updatedMe) me = updatedMe;
   }
-
-  students = (stuRes.data || []).map(r => ({ ...(r.data || {}), sid: (r.data && r.data.sid) || r.sid }));
-  papers = (papRes.data || []).map(r => ({ ...(r.data || {}), id: (r.data && r.data.id) || r.id }))
-    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-  notices = (ntcRes.data || []).map(r => ({ ...(r.data || {}), id: (r.data && r.data.id) || r.id }))
-    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-  simpleMsgs = (msgRes.data || []).map(r => ({ ...(r.data || {}), id: (r.data && r.data.id) || r.id }))
-    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 
   render();
 }
@@ -705,14 +712,8 @@ async function refreshAllData() {
 function startRealtimeSync() {
   refreshAllData();
 
-  sb.channel("genius-school-realtime")
-    .on("postgres_changes", { event: "*", schema: "public", table: "settings" }, refreshAllData)
-    .on("postgres_changes", { event: "*", schema: "public", table: "security" }, refreshAllData)
-    .on("postgres_changes", { event: "*", schema: "public", table: "users" }, refreshAllData)
-    .on("postgres_changes", { event: "*", schema: "public", table: "students" }, refreshAllData)
-    .on("postgres_changes", { event: "*", schema: "public", table: "papers" }, refreshAllData)
-    .on("postgres_changes", { event: "*", schema: "public", table: "notices" }, refreshAllData)
-    .on("postgres_changes", { event: "*", schema: "public", table: "messages" }, refreshAllData)
+  sb.channel("genius-school-app-store")
+    .on("postgres_changes", { event: "*", schema: "public", table: STORE_TABLE }, refreshAllData)
     .subscribe((status) => {
       if (status === "SUBSCRIBED") setSyncBadge("☁️ Supabase Live");
       else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") setSyncBadge("⚠️ Sync Error", false);
@@ -724,12 +725,12 @@ async function recordFailedAttempt(msgEl, baseMsg) {
   if (security.failedAttempts >= 5) {
     security.lockUntil = Date.now() + 60000;
     security.failedAttempts = 0;
-    await upsertRow("security", "id", "global", security, "updated_at", Date.now()).catch(() => {});
+    await persistPayloadToSupabase().catch(() => {});
     msgEl.style.color = "#dc2626";
     msgEl.textContent = "5 ghalat koshishon ke baad login 1 minute ke liye lock ho gaya hai.";
     return;
   }
-  await upsertRow("security", "id", "global", security, "updated_at", Date.now()).catch(() => {});
+  await persistPayloadToSupabase().catch(() => {});
   msgEl.style.color = "#dc2626";
   msgEl.textContent = baseMsg;
 }
@@ -752,6 +753,10 @@ async function doLogin() {
   if (!id || !pin) {
     msg.textContent = "ID aur PIN dono likhein.";
     return;
+  }
+
+  if (!storeLoaded) {
+    await refreshAllData();
   }
 
   const pUser = getPrincipalUser();
@@ -779,7 +784,7 @@ async function doLogin() {
   if (found.role === "principal") {
     security.lastPrincipalLogin = new Date().toLocaleString();
   }
-  await upsertRow("security", "id", "global", security, "updated_at", Date.now()).catch(() => {});
+  await persistPayloadToSupabase().catch(() => {});
 
   me = found;
   msg.textContent = "";
@@ -787,7 +792,7 @@ async function doLogin() {
   document.getElementById("loginPin").value = "";
   document.getElementById("loginBox").classList.add("hidden");
   document.getElementById("app").classList.remove("hidden");
-  document.getElementById("who").textContent = me.name + " (" + me.role + " | " + me.id + ")";
+  document.getElementById("who").textContent = (me.name || "Principal") + " (" + me.role + " | " + me.id + ")";
 
   const isP = me.role === "principal";
   const isStaff = me.role === "principal" || me.role === "teacher";
@@ -842,17 +847,17 @@ async function addStudent() {
   if (isNaN(fee) || fee < 0) { msg.style.color = "#dc2626"; msg.textContent = "Fees durust number me likhein."; return; }
   if (students.some(s => String(s.sid).toLowerCase() === sid.toLowerCase())) { msg.style.color = "#dc2626"; msg.textContent = "Ye ID pehle se hai."; return; }
 
-  const rec = {
+  students.push({
     name: n, sid: sid, cls: cls, pid: pid, phone: ph,
     fee: fee, paid: 0, present: false, marks: "", updatedAt: Date.now()
-  };
+  });
 
   try {
-    await upsertRow("students", "sid", sid, rec, "updated_at", rec.updatedAt);
+    await persistPayloadToSupabase();
     ["sName", "sId", "sClass", "sPid", "sPhone", "sFee"].forEach(id => { document.getElementById(id).value = ""; });
     msg.style.color = "#16a34a";
     msg.textContent = "Supabase me save ho gaya.";
-    await refreshAllData();
+    render();
   } catch (err) {
     msg.style.color = "#dc2626";
     msg.textContent = "Save nahi ho saka: " + (err.message || "Supabase error");
@@ -886,7 +891,7 @@ async function addPaper() {
     };
   }
 
-  const rec = {
+  papers.unshift({
     id: id,
     type: pType,
     title: title,
@@ -896,15 +901,15 @@ async function addPaper() {
     details: details,
     attachment: attMeta,
     createdAt: Date.now()
-  };
+  });
 
   try {
-    await upsertRow("papers", "id", id, rec, "created_at", rec.createdAt);
+    await persistPayloadToSupabase();
     ["pTitle", "pClass", "pSid", "pDate", "pDetails"].forEach(x => { document.getElementById(x).value = ""; });
     clearDraftFile("paper");
     msg.style.color = "#16a34a";
     msg.textContent = pType + " save ho gaya.";
-    await refreshAllData();
+    render();
   } catch (err) {
     msg.style.color = "#dc2626";
     msg.textContent = "Save nahi ho saka: " + (err.message || "Supabase error");
@@ -930,24 +935,23 @@ async function addNotice() {
     return;
   }
 
-  const id = "NTC-" + Date.now();
-  const rec = {
-    id: id,
+  notices.unshift({
+    id: "NTC-" + Date.now(),
     mode: mode,
     targetSid: targetSid,
     title: title,
     body: body,
     createdAt: Date.now(),
     dateText: new Date().toLocaleDateString()
-  };
+  });
 
   try {
-    await upsertRow("notices", "id", id, rec, "created_at", rec.createdAt);
+    await persistPayloadToSupabase();
     document.getElementById("nTitle").value = "";
     document.getElementById("nBody").value = "";
     msg.style.color = "#16a34a";
     msg.textContent = mode === "all" ? "Sab ke liye Notice save ho gaya." : "Selected ke liye Notice save ho gaya.";
-    await refreshAllData();
+    render();
   } catch (err) {
     msg.style.color = "#dc2626";
     msg.textContent = "Save nahi ho saka: " + (err.message || "Supabase error");
@@ -977,22 +981,22 @@ async function addSimpleMsg() {
     };
   }
 
-  const rec = {
+  simpleMsgs.unshift({
     id: id,
     targetSid: targetSid,
     text: text,
     createdAt: Date.now(),
     dateText: new Date().toLocaleDateString(),
     attachment: attMeta
-  };
+  });
 
   try {
-    await upsertRow("messages", "id", id, rec, "created_at", rec.createdAt);
+    await persistPayloadToSupabase();
     document.getElementById("mText").value = "";
     clearDraftFile("msg");
     msg.style.color = "#16a34a";
     msg.textContent = "Simple message save ho gaya.";
-    await refreshAllData();
+    render();
   } catch (err) {
     msg.style.color = "#dc2626";
     msg.textContent = "Save nahi ho saka: " + (err.message || "Supabase error");
@@ -1015,12 +1019,12 @@ async function addUser() {
     return;
   }
 
-  const rec = { name: n, id: id, role: r, pin: pin, createdAt: Date.now() };
+  users.push({ name: n, id: id, role: r, pin: pin, createdAt: Date.now() });
   try {
-    await upsertRow("users", "id", id, rec, "created_at", rec.createdAt);
+    await persistPayloadToSupabase();
     ["uName", "uId", "uPin"].forEach(x => { document.getElementById(x).value = ""; });
     alert("User ban gaya! ID: " + id);
-    await refreshAllData();
+    render();
   } catch (err) {
     alert("User nahi ban saka: " + (err.message || "Supabase error"));
   }
@@ -1187,7 +1191,7 @@ function render() {
   if (me.role === "principal") {
     document.getElementById("uList").innerHTML = users.map(u =>
       `<div class="row">
-        <b>${u.name}</b> - ID: <b>${u.id}</b> | Role: ${u.role} | PIN: ••••<br>
+        <b>${u.name || "Principal"}</b> - ID: <b>${u.id}</b> | Role: ${u.role || "principal"} | PIN: ${u.pin || "----"}<br>
         <button type="button" class="act-pin" data-uid="${u.id}" style="margin-top:6px">PIN Badlein</button>
         ${String(u.role || "").toLowerCase() !== "principal" ? ` <button type="button" class="red act-del-u" data-uid="${u.id}" style="margin-top:6px">Delete</button>` : ""}
       </div>`
@@ -1288,25 +1292,15 @@ document.getElementById("restoreFile").addEventListener("change", async function
   if (!f) return;
   try {
     const d = JSON.parse(await f.text());
-    if (Array.isArray(d.students)) {
-      for (const s of d.students) if (s.sid) await upsertRow("students", "sid", s.sid, s, "updated_at", Date.now());
-    }
-    if (Array.isArray(d.users)) {
-      for (const u of d.users) if (u.id) await upsertRow("users", "id", u.id, u, "created_at", u.createdAt || Date.now());
-    }
-    if (Array.isArray(d.papers)) {
-      for (const p of d.papers) if (p.id) await upsertRow("papers", "id", p.id, p, "created_at", p.createdAt || Date.now());
-    }
-    if (Array.isArray(d.notices)) {
-      for (const n of d.notices) if (n.id) await upsertRow("notices", "id", n.id, n, "created_at", n.createdAt || Date.now());
-    }
-    if (Array.isArray(d.simpleMsgs)) {
-      for (const m of d.simpleMsgs) if (m.id) await upsertRow("messages", "id", m.id, m, "created_at", m.createdAt || Date.now());
-    }
-    if (d.settings && typeof d.settings === "object") {
-      await upsertRow("settings", "id", "global", d.settings, "updated_at", Date.now());
-    }
-    await refreshAllData();
+    if (Array.isArray(d.students)) students = d.students;
+    if (Array.isArray(d.users)) users = d.users;
+    if (Array.isArray(d.papers)) papers = d.papers;
+    if (Array.isArray(d.notices)) notices = d.notices;
+    if (Array.isArray(d.simpleMsgs)) simpleMsgs = d.simpleMsgs;
+    if (d.settings && typeof d.settings === "object") settings = d.settings;
+    await persistPayloadToSupabase();
+    applyBranding();
+    render();
     alert("Full backup Supabase me restore ho gaya.");
   } catch (err) {
     alert("File durust nahi hai.");
@@ -1330,49 +1324,42 @@ document.getElementById("app").addEventListener("click", async function(e) {
     const nCls = prompt("Nayi Class:", s.cls || ""); if (nCls === null) return;
     const nPid = prompt("Nayi Parent ID:", s.pid || ""); if (nPid === null) return;
     const nPh = prompt("Naya WhatsApp Number:", s.phone || ""); if (nPh === null) return;
-    const upd = { ...s, cls: nCls.trim(), pid: nPid.trim(), phone: nPh.trim(), updatedAt: Date.now() };
-    await upsertRow("students", "sid", sid, upd, "updated_at", upd.updatedAt);
-    await refreshAllData();
+    students = students.map(x => x.sid === sid ? { ...x, cls: nCls.trim(), pid: nPid.trim(), phone: nPh.trim(), updatedAt: Date.now() } : x);
+    await persistPayloadToSupabase();
+    render();
   } else if (t.classList.contains("act-del-stud") && me && me.role === "principal") {
     if (!confirm("Delete karein?")) return;
-    await deleteRow("students", "sid", sid);
-    await refreshAllData();
+    students = students.filter(x => x.sid !== sid);
+    await persistPayloadToSupabase();
+    render();
   } else if (t.classList.contains("act-toggle-p") && canEdit()) {
-    const s = students.find(x => x.sid === sid);
-    if (!s) return;
-    const upd = { ...s, present: !s.present, updatedAt: Date.now() };
-    await upsertRow("students", "sid", sid, upd, "updated_at", upd.updatedAt);
-    await refreshAllData();
+    students = students.map(x => x.sid === sid ? { ...x, present: !x.present, updatedAt: Date.now() } : x);
+    await persistPayloadToSupabase();
+    render();
   } else if (t.classList.contains("act-add-fee") && canEdit()) {
     const a = prompt("Kitni fees jama karni hai?");
     if (a === null || a.trim() === "") return;
     const amt = Number(a);
     if (isNaN(amt) || amt <= 0) { alert("Durust raqam likhein."); return; }
-    const s = students.find(x => x.sid === sid);
-    if (!s) return;
-    const upd = { ...s, paid: Math.max(0, toNum(s.paid)) + amt, updatedAt: Date.now() };
-    await upsertRow("students", "sid", sid, upd, "updated_at", upd.updatedAt);
-    await refreshAllData();
+    students = students.map(x => x.sid === sid ? { ...x, paid: Math.max(0, toNum(x.paid)) + amt, updatedAt: Date.now() } : x);
+    await persistPayloadToSupabase();
+    render();
   } else if (t.classList.contains("act-edit-fee") && me && me.role === "principal") {
     const a = prompt("Kul nayi fees:");
     if (a === null || a.trim() === "") return;
     const nf = Number(a);
     if (isNaN(nf) || nf < 0) { alert("Durust fees likhein."); return; }
-    const s = students.find(x => x.sid === sid);
-    if (!s) return;
-    const upd = { ...s, fee: nf, updatedAt: Date.now() };
-    await upsertRow("students", "sid", sid, upd, "updated_at", upd.updatedAt);
-    await refreshAllData();
+    students = students.map(x => x.sid === sid ? { ...x, fee: nf, updatedAt: Date.now() } : x);
+    await persistPayloadToSupabase();
+    render();
   } else if (t.classList.contains("act-set-marks") && canEdit()) {
     const m = prompt("Paper ke numbers (0-100):");
     if (m === null || m.trim() === "") return;
     const num = Number(m);
     if (isNaN(num) || num < 0 || num > 100) { alert("Number 0 se 100 ke darmiyan hon."); return; }
-    const s = students.find(x => x.sid === sid);
-    if (!s) return;
-    const upd = { ...s, marks: num, updatedAt: Date.now() };
-    await upsertRow("students", "sid", sid, upd, "updated_at", upd.updatedAt);
-    await refreshAllData();
+    students = students.map(x => x.sid === sid ? { ...x, marks: num, updatedAt: Date.now() } : x);
+    await persistPayloadToSupabase();
+    render();
   } else if (t.classList.contains("act-wa-sid") && canEdit()) {
     const s = students.find(x => String(x.sid).toLowerCase() === String(sid).toLowerCase());
     const msg = decodeURIComponent(t.getAttribute("data-msg") || "");
@@ -1392,15 +1379,18 @@ document.getElementById("app").addEventListener("click", async function(e) {
     shareFileOrAlert(fkey, msg);
   } else if (t.classList.contains("act-del-paper") && canEdit()) {
     delete sessionFiles[pid];
-    await deleteRow("papers", "id", pid);
-    await refreshAllData();
+    papers = papers.filter(x => x.id !== pid);
+    await persistPayloadToSupabase();
+    render();
   } else if (t.classList.contains("act-del-notice") && canEdit()) {
-    await deleteRow("notices", "id", nid);
-    await refreshAllData();
+    notices = notices.filter(x => x.id !== nid);
+    await persistPayloadToSupabase();
+    render();
   } else if (t.classList.contains("act-del-msg") && canEdit()) {
     delete sessionFiles[mid];
-    await deleteRow("messages", "id", mid);
-    await refreshAllData();
+    simpleMsgs = simpleMsgs.filter(x => x.id !== mid);
+    await persistPayloadToSupabase();
+    render();
   } else if (t.classList.contains("act-pin") && me && me.role === "principal") {
     const u = users.find(x => x.id === uid);
     if (!u) return;
@@ -1408,14 +1398,15 @@ document.getElementById("app").addEventListener("click", async function(e) {
     if (np === null) return;
     const cleanPin = np.trim();
     if (!cleanPin) { alert("PIN khali nahi ho sakta."); return; }
-    const upd = { ...u, pin: cleanPin, updatedAt: Date.now() };
-    await upsertRow("users", "id", uid, upd);
+    users = users.map(x => x.id === uid ? { ...x, pin: cleanPin, updatedAt: Date.now() } : x);
+    await persistPayloadToSupabase();
     alert("PIN update ho gaya.");
-    await refreshAllData();
+    render();
   } else if (t.classList.contains("act-del-u") && me && me.role === "principal" && String(uRole(uid)).toLowerCase() !== "principal") {
     if (!confirm("Delete User?")) return;
-    await deleteRow("users", "id", uid);
-    await refreshAllData();
+    users = users.filter(x => x.id !== uid);
+    await persistPayloadToSupabase();
+    render();
   }
 });
 
