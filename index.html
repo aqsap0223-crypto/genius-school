@@ -292,6 +292,7 @@ const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBh
 
 const STORE_TABLE = "app_store";
 const STORE_ROW_ID = "genius_school_main";
+const STORAGE_BUCKET = "syllabus-files";
 const DEFAULT_SCHOOL_NAME = "The Genius School";
 const HEADER_TOP_TEXT = "My Lord, Increase me in Knowledge";
 const HEADER_SUB_TEXT = "digitalize way to education";
@@ -334,13 +335,81 @@ function applyBranding() {
   document.getElementById("headerTitle").textContent = "🏫 " + sName + " App";
   document.getElementById("headerSubLine").textContent = HEADER_SUB_TEXT;
   const hLogo = document.getElementById("headerLogo");
-  if (settings.logoDataUrl) {
+  if (settings && settings.logoDataUrl) {
     hLogo.src = settings.logoDataUrl;
     hLogo.classList.remove("hidden");
   } else {
     hLogo.removeAttribute("src");
     hLogo.classList.add("hidden");
   }
+}
+
+function extractSyllabusStoragePath(urlOrPath) {
+  if (!urlOrPath) return "";
+  const raw = String(urlOrPath).trim();
+  if (!raw.startsWith("http")) return raw.replace(/^\/+/, "");
+  const marker = "/" + STORAGE_BUCKET + "/";
+  const idx = raw.indexOf(marker);
+  if (idx === -1) return "";
+  return decodeURIComponent(raw.slice(idx + marker.length).split("?")[0]);
+}
+
+async function uploadToSyllabusBucket(folder, draftInfo) {
+  if (!draftInfo || !draftInfo.file) return null;
+  const safeName = String(draftInfo.name || "file").replace(/[^a-zA-Z0-9._-]/g, "_");
+  const storagePath = `${folder}/${Date.now()}_${safeName}`;
+
+  const { error } = await sb.storage
+    .from(STORAGE_BUCKET)
+    .upload(storagePath, draftInfo.file, {
+      contentType: draftInfo.type || draftInfo.file.type || "application/octet-stream",
+      upsert: false
+    });
+
+  if (error) throw error;
+
+  const { data } = sb.storage.from(STORAGE_BUCKET).getPublicUrl(storagePath);
+  const publicUrl = data?.publicUrl || "";
+  return {
+    storagePath,
+    fileUrl: publicUrl,
+    publicUrl,
+    attachment: {
+      name: draftInfo.name,
+      type: draftInfo.type,
+      kind: draftInfo.kind,
+      sizeKb: draftInfo.sizeKb,
+      storagePath,
+      url: publicUrl,
+      publicUrl
+    }
+  };
+}
+
+async function removeSyllabusFileByItem(item, label = "file") {
+  const rawUrl =
+    item?.storagePath ||
+    item?.filePath ||
+    item?.fileUrl ||
+    item?.url ||
+    item?.publicUrl ||
+    item?.attachment?.storagePath ||
+    item?.attachment?.url ||
+    item?.attachment?.publicUrl ||
+    "";
+  const storagePath = extractSyllabusStoragePath(rawUrl);
+  if (!storagePath) return true;
+
+  const { error } = await sb.storage
+    .from(STORAGE_BUCKET)
+    .remove([storagePath]);
+
+  if (error) {
+    console.error(`${label} storage delete error:`, error);
+    alert(`Storage se ${label} delete nahi ho saki.`);
+    return false;
+  }
+  return true;
 }
 
 function getPrincipalUser() {
@@ -464,18 +533,6 @@ function setDraftFile(target, file) {
     }
   }
 }
-  if (settings.logoDataUrl) {
-    hLogo.src = settings.logoDataUrl;
-    hLogo.classList.remove("hidden");
-  } else {
-    hLogo.removeAttribute("src");
-    hLogo.classList.add("hidden");
-  }
-}
-
-// 👇 YAHAN PASTE KAREIN (extractSyllabusStoragePath + removeSyllabusFileByItem)
-
-// 👆 Iske baad aapke baqi functions / event listeners rahenge
 
 function clearDraftFile(target) {
   if (target === "paper") {
@@ -498,7 +555,7 @@ function clearDraftFile(target) {
 }
 
 function syncSettingsForm() {
-  draftLogoDataUrl = settings.logoDataUrl || "";
+  draftLogoDataUrl = (settings && settings.logoDataUrl) || "";
   const pUser = getPrincipalUser();
   document.getElementById("setSchoolName").value = getSchoolName();
   document.getElementById("setPrincipalPin").value = (pUser && pUser.pin) ? pUser.pin : "";
@@ -561,6 +618,7 @@ async function saveSchoolSetting() {
   const pUser = getPrincipalUser() || me;
   users = users.map(u => String(u.id) === String(pUser.id) ? { ...u, role: "principal", pin: nPin, updatedAt: Date.now() } : u);
   settings = {
+    ...(settings || {}),
     schoolName: nName,
     logoDataUrl: draftLogoDataUrl || "",
     updatedAt: Date.now()
@@ -700,9 +758,14 @@ async function refreshAllData() {
   simpleMsgs = Array.isArray(p.simpleMsgs) ? p.simpleMsgs.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)) : [];
 
   if (p.settings && typeof p.settings === "object") {
-    settings = { schoolName: DEFAULT_SCHOOL_NAME, logoDataUrl: "", ...p.settings };
+    settings = {
+      schoolName: DEFAULT_SCHOOL_NAME,
+      logoDataUrl: (settings && settings.logoDataUrl) || "",
+      ...p.settings,
+      logoDataUrl: p.settings.logoDataUrl || (settings && settings.logoDataUrl) || ""
+    };
   } else {
-    settings = { schoolName: DEFAULT_SCHOOL_NAME, logoDataUrl: "" };
+    settings = { schoolName: DEFAULT_SCHOOL_NAME, logoDataUrl: (settings && settings.logoDataUrl) || "" };
   }
   applyBranding();
 
@@ -894,13 +957,24 @@ async function addPaper() {
 
   const id = "PPR-" + Date.now();
   let attMeta = null;
+  let storagePath = "";
+  let fileUrl = "";
+
   if (draftPaperFile && draftPaperFile.file) {
     sessionFiles[id] = draftPaperFile.file;
-    attMeta = {
-      name: draftPaperFile.name,
-      kind: draftPaperFile.kind,
-      sizeKb: draftPaperFile.sizeKb
-    };
+    try {
+      const up = await uploadToSyllabusBucket("papers", draftPaperFile);
+      if (up) {
+        storagePath = up.storagePath;
+        fileUrl = up.fileUrl;
+        attMeta = up.attachment;
+      }
+    } catch (err) {
+      console.error("Paper upload error:", err);
+      msg.style.color = "#dc2626";
+      msg.textContent = "Storage upload fail: " + (err.message || "bucket error");
+      return;
+    }
   }
 
   papers.unshift({
@@ -911,6 +985,8 @@ async function addPaper() {
     sid: sid,
     date: date,
     details: details,
+    storagePath: storagePath,
+    fileUrl: fileUrl,
     attachment: attMeta,
     createdAt: Date.now()
   });
@@ -984,13 +1060,24 @@ async function addSimpleMsg() {
 
   const id = "MSG-" + Date.now();
   let attMeta = null;
+  let storagePath = "";
+  let fileUrl = "";
+
   if (draftMsgFile && draftMsgFile.file) {
     sessionFiles[id] = draftMsgFile.file;
-    attMeta = {
-      name: draftMsgFile.name,
-      kind: draftMsgFile.kind,
-      sizeKb: draftMsgFile.sizeKb
-    };
+    try {
+      const up = await uploadToSyllabusBucket("messages", draftMsgFile);
+      if (up) {
+        storagePath = up.storagePath;
+        fileUrl = up.fileUrl;
+        attMeta = up.attachment;
+      }
+    } catch (err) {
+      console.error("Message upload error:", err);
+      msg.style.color = "#dc2626";
+      msg.textContent = "Storage upload fail: " + (err.message || "bucket error");
+      return;
+    }
   }
 
   simpleMsgs.unshift({
@@ -999,6 +1086,8 @@ async function addSimpleMsg() {
     text: text,
     createdAt: Date.now(),
     dateText: new Date().toLocaleDateString(),
+    storagePath: storagePath,
+    fileUrl: fileUrl,
     attachment: attMeta
   });
 
@@ -1147,8 +1236,9 @@ function render() {
 
   document.getElementById("pList").innerHTML = visiblePapers.map(p => {
     const att = p.attachment;
+    const url = p.fileUrl || att?.url || att?.publicUrl || "";
     const attText = att ? ` | File (${att.kind}): ${att.name}` : "";
-    const waTxt = `Assalam-o-Alaikum! [${p.type}] ${p.title} | Class: ${p.cls || "All"} | Date: ${p.date || "-"} - ${p.details}${attText} - ${sName}`;
+    const waTxt = `Assalam-o-Alaikum! [${p.type}] ${p.title} | Class: ${p.cls || "All"} | Date: ${p.date || "-"} - ${p.details}${attText}${url ? " | Link: " + url : ""} - ${sName}`;
     const targetStudent = p.sid ? students.find(s => String(s.sid).toLowerCase() === String(p.sid).toLowerCase()) : null;
     const hasLiveFile = Boolean(sessionFiles[p.id]);
 
@@ -1156,7 +1246,7 @@ function render() {
       <b>[${p.type}] ${p.title}</b><br>
       <span class="small">Class: ${p.cls || "-"} | Student ID: ${p.sid || "Class/Sab"} | Date: ${p.date || "-"}</span><br>
       <p class="small" style="margin:6px 0;color:#0f172a">${p.details}</p>
-      ${att ? `<p class="small" style="color:#1e3a8a;font-weight:bold">📎 ${att.kind}: ${att.name} (${att.sizeKb} KB)</p>` : ""}
+      ${att ? `<p class="small" style="color:#1e3a8a;font-weight:bold">📎 ${att.kind}: ${att.name} (${att.sizeKb} KB)${url ? ` — <a href="${url}" target="_blank" rel="noopener">Open</a>` : ""}</p>` : ""}
       ${canEdit() && targetStudent ? `<button type="button" class="wa act-wa-sid" data-sid="${targetStudent.sid}" data-msg="${encodeURIComponent(waTxt)}" style="margin-top:4px">📱 WhatsApp pe Bhejein</button>` : ""}
       ${canEdit() && !targetStudent ? `<button type="button" class="wa act-wa-pick" data-msg="${encodeURIComponent(waTxt)}" style="margin-top:4px">📱 Student Select kar ke WhatsApp Bhejein</button>` : ""}
       ${canEdit() && hasLiveFile ? ` <button type="button" class="act-share-file" data-fkey="${p.id}" data-msg="${encodeURIComponent(waTxt)}" style="margin-top:4px">📤 Share/Download ${att ? att.kind : "File"}</button>` : ""}
@@ -1186,14 +1276,15 @@ function render() {
 
   document.getElementById("mList").innerHTML = visibleMsgs.map(m => {
     const att = m.attachment;
+    const url = m.fileUrl || att?.url || att?.publicUrl || "";
     const attText = att ? ` | File (${att.kind}): ${att.name}` : "";
-    const waTxt = `Assalam-o-Alaikum! ${m.text}${attText} - ${sName}`;
+    const waTxt = `Assalam-o-Alaikum! ${m.text}${attText}${url ? " | Link: " + url : ""} - ${sName}`;
     const hasLiveFile = Boolean(sessionFiles[m.id]);
 
     return `<div class="row">
       <b>💬 Message</b> <span class="small">(To ID: ${m.targetSid} | ${m.dateText || m.createdAt || ""})</span><br>
       <p class="small" style="margin:6px 0;color:#0f172a">${m.text}</p>
-      ${att ? `<p class="small" style="color:#1e3a8a;font-weight:bold">📎 ${att.kind}: ${att.name} (${att.sizeKb} KB)</p>` : ""}
+      ${att ? `<p class="small" style="color:#1e3a8a;font-weight:bold">📎 ${att.kind}: ${att.name} (${att.sizeKb} KB)${url ? ` — <a href="${url}" target="_blank" rel="noopener">Open</a>` : ""}</p>` : ""}
       ${canEdit() ? `<button type="button" class="wa act-wa-sid" data-sid="${m.targetSid}" data-msg="${encodeURIComponent(waTxt)}" style="margin-top:4px">📱 WhatsApp pe Bhejein</button>` : ""}
       ${canEdit() && hasLiveFile ? ` <button type="button" class="act-share-file" data-fkey="${m.id}" data-msg="${encodeURIComponent(waTxt)}" style="margin-top:4px">📤 Share/Download ${att ? att.kind : "File"}</button>` : ""}
       ${canEdit() ? ` <button type="button" class="red act-del-msg" data-mid="${m.id}" style="margin-top:4px">Delete</button>` : ""}
@@ -1309,7 +1400,9 @@ document.getElementById("restoreFile").addEventListener("change", async function
     if (Array.isArray(d.papers)) papers = d.papers;
     if (Array.isArray(d.notices)) notices = d.notices;
     if (Array.isArray(d.simpleMsgs)) simpleMsgs = d.simpleMsgs;
-    if (d.settings && typeof d.settings === "object") settings = d.settings;
+    if (d.settings && typeof d.settings === "object") {
+      settings = { ...settings, ...d.settings, logoDataUrl: d.settings.logoDataUrl || settings.logoDataUrl || "" };
+    }
     await persistPayloadToSupabase();
     applyBranding();
     render();
@@ -1319,6 +1412,11 @@ document.getElementById("restoreFile").addEventListener("change", async function
   }
   e.target.value = "";
 });
+
+function uRole(uid) {
+  const found = users.find(u => String(u.id) === String(uid));
+  return found ? found.role : "";
+}
 
 document.getElementById("app").addEventListener("click", async function(e) {
   const t = e.target;
@@ -1390,15 +1488,22 @@ document.getElementById("app").addEventListener("click", async function(e) {
     const msg = decodeURIComponent(t.getAttribute("data-msg") || "");
     shareFileOrAlert(fkey, msg);
   } else if (t.classList.contains("act-del-paper") && canEdit()) {
+    if (!confirm("Paper / Syllabus delete karein?")) return;
+    const item = papers.find(x => x.id === pid);
+    if (item) await removeSyllabusFileByItem(item, "paper file");
     delete sessionFiles[pid];
     papers = papers.filter(x => x.id !== pid);
     await persistPayloadToSupabase();
     render();
   } else if (t.classList.contains("act-del-notice") && canEdit()) {
+    if (!confirm("Notice delete karein?")) return;
     notices = notices.filter(x => x.id !== nid);
     await persistPayloadToSupabase();
     render();
   } else if (t.classList.contains("act-del-msg") && canEdit()) {
+    if (!confirm("Message delete karein?")) return;
+    const item = simpleMsgs.find(x => x.id === mid);
+    if (item) await removeSyllabusFileByItem(item, "message file");
     delete sessionFiles[mid];
     simpleMsgs = simpleMsgs.filter(x => x.id !== mid);
     await persistPayloadToSupabase();
@@ -1406,10 +1511,10 @@ document.getElementById("app").addEventListener("click", async function(e) {
   } else if (t.classList.contains("act-pin") && me && me.role === "principal") {
     const u = users.find(x => x.id === uid);
     if (!u) return;
-    const np = prompt(u.name + " ka naya PIN:", "");
+    const np = prompt(u.name + " ka naya PIN:", u.pin || "");
     if (np === null) return;
     const cleanPin = np.trim();
-    if (!cleanPin) { alert("PIN khali nahi ho sakta."); return; }
+    if (!cleanPin || cleanPin.length < 4) { alert("PIN kam az kam 4 characters ka ho."); return; }
     users = users.map(x => x.id === uid ? { ...x, pin: cleanPin, updatedAt: Date.now() } : x);
     await persistPayloadToSupabase();
     alert("PIN update ho gaya.");
@@ -1421,11 +1526,6 @@ document.getElementById("app").addEventListener("click", async function(e) {
     render();
   }
 });
-
-function uRole(uid) {
-  const found = users.find(u => String(u.id) === String(uid));
-  return found ? found.role : "";
-}
 
 applyBranding();
 startRealtimeSync();
