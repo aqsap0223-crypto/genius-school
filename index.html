@@ -464,6 +464,18 @@ function setDraftFile(target, file) {
     }
   }
 }
+  if (settings.logoDataUrl) {
+    hLogo.src = settings.logoDataUrl;
+    hLogo.classList.remove("hidden");
+  } else {
+    hLogo.removeAttribute("src");
+    hLogo.classList.add("hidden");
+  }
+}
+
+// 👇 YAHAN PASTE KAREIN (extractSyllabusStoragePath + removeSyllabusFileByItem)
+
+// 👆 Iske baad aapke baqi functions / event listeners rahenge
 
 function clearDraftFile(target) {
   if (target === "paper") {
