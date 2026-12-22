@@ -125,6 +125,21 @@
         <input type="file" id="restoreFile" accept=".json" class="hidden">
       </div>
     </div>
+    <div id="albumBox" class="card" style="margin-top:12px;box-shadow:none;border:1px solid #e2e8f0">
+      <h4>📸 School Function Photo Album</h4>
+      <div id="albumControls" class="hidden">
+        <input id="albTitle" placeholder="Function / Event ka Naam (e.g. Annual Prize Distribution)">
+        <div class="flex" style="margin-top:6px">
+          <button type="button" id="albCamBtn" class="gray">📷 Camera / Photo</button>
+          <button type="button" id="albUploadBtn" class="green">Upload to Album</button>
+        </div>
+        <input type="file" id="albCamInput" accept="image/*" capture="environment" class="hidden">
+        <p class="small" id="albFileInfo" style="margin-top:6px">Koi photo select nahi hai.</p>
+        <img id="albPreview" class="previewImg hidden" alt="Album Preview">
+        <p class="small" id="albMsg" style="font-weight:bold"></p>
+      </div>
+      <div id="albumList" class="flex" style="margin-top:8px"></div>
+    </div>
   </div>
 
   <!-- STUDENTS -->
@@ -148,10 +163,39 @@
   <div id="att" class="card hidden"><h3>📝 Hazri</h3><div id="aList"></div></div>
 
   <!-- FEES -->
-  <div id="fee" class="card hidden"><h3>💰 Fees</h3><div id="fList"></div></div>
+  <div id="fee" class="card hidden">
+    <h3>💰 Fees, Paper Fund, Stationery & Bakaya</h3>
+    <div id="feeLedgerForm" class="attachBox" style="margin-bottom:10px">
+      <b class="small">📅 Month-wise Fund / Fee Defaults (Naye Entry / Edit Ke Liye)</b>
+      <div class="flex" style="margin-top:6px">
+        <input id="fMonth" type="month" style="flex:1;min-width:140px">
+        <input id="fPaperFund" type="number" min="0" placeholder="Paper Fund (e.g. 200)" style="flex:1;min-width:120px">
+        <input id="fStationery" type="number" min="0" placeholder="Stationery (e.g. 300)" style="flex:1;min-width:120px">
+      </div>
+      <button type="button" id="fSaveDefaultsBtn" class="btn" style="margin-top:6px">Month Defaults Apply / Save</button>
+      <p class="small" id="fMsg" style="font-weight:bold;margin-top:4px"></p>
+    </div>
+    <div id="fList"></div>
+  </div>
 
   <!-- RESULT -->
-  <div id="res" class="card hidden"><h3>📚 Result</h3><div id="rList"></div></div>
+  <div id="res" class="card hidden">
+    <h3>📚 Result - Subject-wise Marks & Pass/Fail</h3>
+    <div id="resForm" class="attachBox" style="margin-bottom:10px">
+      <b class="small">➕ Subject Result Add / Update Karein</b>
+      <div class="flex" style="margin-top:6px">
+        <select id="rStudentSid" style="flex:2;min-width:160px">
+          <option value="">-- Bacha Select Karein --</option>
+        </select>
+        <input id="rSubName" placeholder="Subject (e.g. Math, Urdu, English)" style="flex:2;min-width:140px">
+        <input id="rSubMarks" type="number" min="0" max="100" placeholder="Marks (0-100)" style="flex:1;min-width:100px">
+        <input id="rPassMark" type="number" min="1" max="100" value="33" placeholder="Pass %" style="flex:1;min-width:90px">
+      </div>
+      <button type="button" id="rSaveSubBtn" class="btn green" style="margin-top:6px">Save Subject Result</button>
+      <p class="small" id="rMsg" style="font-weight:bold;margin-top:4px"></p>
+    </div>
+    <div id="rList"></div>
+  </div>
 
   <!-- PAPER / TEST / SYLLABUS (+ CAMERA & PDF) -->
   <div id="paper" class="card hidden">
@@ -279,6 +323,19 @@
       <p class="small" id="setLogoStatus" style="margin-top:6px">Koi logo set nahi hai.</p>
     </div>
 
+    <div class="attachBox" style="margin-top:10px">
+      <b class="small">🏆 School Toppers Photos (Camera / Gallery - Sirf Principal)</b>
+      <div class="flex" style="margin-top:6px">
+        <input id="topperName" placeholder="Topper ka Naam & Class (e.g. Ali - 5th)" style="flex:2;min-width:160px">
+        <button type="button" id="topperCamBtn" class="gray">📷 Topper Camera</button>
+        <button type="button" id="topperAddBtn" class="green">Add Topper</button>
+      </div>
+      <input type="file" id="topperCamInput" accept="image/*" capture="environment" class="hidden">
+      <p class="small" id="topperFileInfo" style="margin-top:6px">Koi topper photo select nahi hai.</p>
+      <img id="topperPreview" class="previewImg hidden" alt="Topper Preview">
+      <div id="topperList" class="flex" style="margin-top:8px"></div>
+    </div>
+
     <button type="button" id="saveSettingBtn" class="btn green">Save School Setting</button>
     <p class="small" id="setMsg" style="font-weight:bold"></p>
   </div>
@@ -306,6 +363,8 @@ let storeLoaded = false;
 let waQueue = { items: [], index: 0, msg: "" };
 let draftPaperFile = null;
 let draftMsgFile = null;
+let draftTopperFile = null;
+let draftAlbumFile = null;
 const sessionFiles = {};
 
 let students = [];
@@ -313,7 +372,9 @@ let users = [];
 let papers = [];
 let notices = [];
 let simpleMsgs = [];
-let settings = { schoolName: DEFAULT_SCHOOL_NAME, logoDataUrl: "" };
+let toppers = [];
+let albumPhotos = [];
+let settings = { schoolName: DEFAULT_SCHOOL_NAME, logoDataUrl: "", defaultPaperFund: 0, defaultStationery: 0, passMark: 33 };
 let draftLogoDataUrl = settings.logoDataUrl || "";
 let security = { failedAttempts: 0, lockUntil: 0, lastPrincipalLogin: "" };
 
@@ -431,8 +492,85 @@ function toNum(v, fb = 0) {
   return isNaN(n) ? fb : n;
 }
 
+function currentMonthKey() {
+  const d = new Date();
+  return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0");
+}
+
+function getStudentMonthLedger(s, monthKey = currentMonthKey()) {
+  const ledger = (s && s.feeLedger && typeof s.feeLedger === "object") ? s.feeLedger : {};
+  const existing = ledger[monthKey];
+  if (existing && typeof existing === "object") {
+    const tuition = Math.max(0, toNum(existing.tuition, toNum(s.fee)));
+    const paperFund = Math.max(0, toNum(existing.paperFund, 0));
+    const stationery = Math.max(0, toNum(existing.stationery, 0));
+    const totalDue = tuition + paperFund + stationery;
+    const paid = Math.max(0, toNum(existing.paid, 0));
+    return {
+      month: monthKey,
+      tuition,
+      paperFund,
+      stationery,
+      totalDue,
+      paid,
+      remaining: Math.max(0, totalDue - paid),
+      note: existing.note || ""
+    };
+  }
+  const tuition = Math.max(0, toNum(s.fee));
+  const paperFund = Math.max(0, toNum(settings && settings.defaultPaperFund, 0));
+  const stationery = Math.max(0, toNum(settings && settings.defaultStationery, 0));
+  const totalDue = tuition + paperFund + stationery;
+  const paid = Math.max(0, toNum(s.paid));
+  return {
+    month: monthKey,
+    tuition,
+    paperFund,
+    stationery,
+    totalDue,
+    paid,
+    remaining: Math.max(0, totalDue - paid),
+    note: ""
+  };
+}
+
+function getStudentBakayaSummary(s) {
+  const ledger = (s && s.feeLedger && typeof s.feeLedger === "object") ? s.feeLedger : {};
+  const keys = Object.keys(ledger).sort();
+  if (!keys.length) {
+    const fallbackDue = Math.max(0, toNum(s.fee));
+    const fallbackPaid = Math.max(0, toNum(s.paid));
+    const fallbackRem = Math.max(0, fallbackDue - fallbackPaid);
+    return {
+      totalDue: fallbackDue,
+      totalPaid: fallbackPaid,
+      totalRemaining: fallbackRem,
+      unpaidMonths: fallbackRem > 0 ? [currentMonthKey()] : [],
+      paidMonths: fallbackPaid > 0 && fallbackRem === 0 ? [currentMonthKey()] : []
+    };
+  }
+  let totalDue = 0;
+  let totalPaid = 0;
+  const unpaidMonths = [];
+  const paidMonths = [];
+  keys.forEach(k => {
+    const row = getStudentMonthLedger(s, k);
+    totalDue += row.totalDue;
+    totalPaid += row.paid;
+    if (row.remaining > 0) unpaidMonths.push(`${k} (Rs.${row.remaining})`);
+    else if (row.paid > 0) paidMonths.push(k);
+  });
+  return {
+    totalDue,
+    totalPaid,
+    totalRemaining: Math.max(0, totalDue - totalPaid),
+    unpaidMonths,
+    paidMonths
+  };
+}
+
 function getBaqi(s) {
-  return Math.max(0, Math.max(0, toNum(s.fee)) - Math.max(0, toNum(s.paid)));
+  return getStudentBakayaSummary(s).totalRemaining;
 }
 
 function grade(m) {
@@ -444,6 +582,50 @@ function grade(m) {
   if (n >= 50) return "C";
   if (n >= 33) return "D";
   return "Fail";
+}
+
+function evaluateStudentSubjects(s, defaultPassMark = 33) {
+  const list = Array.isArray(s && s.subjectsResult) ? s.subjectsResult : [];
+  if (!list.length) {
+    const has = !(s.marks === "" || s.marks === null || s.marks === undefined || isNaN(Number(s.marks)));
+    const num = has ? Number(s.marks) : null;
+    const isPass = has ? num >= defaultPassMark : false;
+    return {
+      hasSubjects: false,
+      items: [],
+      avg: has ? num : null,
+      passMark: defaultPassMark,
+      status: has ? (isPass ? "Pass" : "Fail") : "Pending",
+      gradeText: has ? grade(num) : "--"
+    };
+  }
+
+  let sum = 0;
+  let allPass = true;
+  const items = list.map(it => {
+    const marks = Math.max(0, Math.min(100, toNum(it.marks, 0)));
+    const passMark = Math.max(1, Math.min(100, toNum(it.passMark, defaultPassMark)));
+    const passed = marks >= passMark;
+    if (!passed) allPass = false;
+    sum += marks;
+    return {
+      name: String(it.name || "Subject").trim(),
+      marks,
+      passMark,
+      passed,
+      status: passed ? "Pass" : "Fail"
+    };
+  });
+
+  const avg = Number((sum / items.length).toFixed(1));
+  return {
+    hasSubjects: true,
+    items,
+    avg,
+    passMark: defaultPassMark,
+    status: allPass ? "Pass" : "Fail",
+    gradeText: allPass ? grade(avg) : "Fail"
+  };
 }
 
 function visibleStudents() {
@@ -482,11 +664,7 @@ function shareFileOrAlert(fileKey, text) {
     return;
   }
   if (navigator.share && (!navigator.canShare || navigator.canShare({ files: [file] }))) {
-    navigator.share({
-      title: file.name,
-      text: text,
-      files: [file]
-    }).catch(function() {});
+    navigator.share({ title: file.name, text: text, files: [file] }).catch(function() {});
   } else {
     const url = URL.createObjectURL(file);
     const a = document.createElement("a");
@@ -513,24 +691,14 @@ function setDraftFile(target, file) {
     draftPaperFile = info;
     document.getElementById("pFileInfo").textContent = `Attached (${info.kind}): ${info.name} (${info.sizeKb} KB)`;
     const imgEl = document.getElementById("pImgPreview");
-    if (isImg) {
-      imgEl.src = URL.createObjectURL(file);
-      imgEl.classList.remove("hidden");
-    } else {
-      imgEl.removeAttribute("src");
-      imgEl.classList.add("hidden");
-    }
+    if (isImg) { imgEl.src = URL.createObjectURL(file); imgEl.classList.remove("hidden"); }
+    else { imgEl.removeAttribute("src"); imgEl.classList.add("hidden"); }
   } else {
     draftMsgFile = info;
     document.getElementById("mFileInfo").textContent = `Attached (${info.kind}): ${info.name} (${info.sizeKb} KB)`;
     const imgEl = document.getElementById("mImgPreview");
-    if (isImg) {
-      imgEl.src = URL.createObjectURL(file);
-      imgEl.classList.remove("hidden");
-    } else {
-      imgEl.removeAttribute("src");
-      imgEl.classList.add("hidden");
-    }
+    if (isImg) { imgEl.src = URL.createObjectURL(file); imgEl.classList.remove("hidden"); }
+    else { imgEl.removeAttribute("src"); imgEl.classList.add("hidden"); }
   }
 }
 
@@ -541,16 +709,14 @@ function clearDraftFile(target) {
     document.getElementById("pPdfInput").value = "";
     document.getElementById("pFileInfo").textContent = "Koi file attach nahi hai.";
     const imgEl = document.getElementById("pImgPreview");
-    imgEl.removeAttribute("src");
-    imgEl.classList.add("hidden");
+    imgEl.removeAttribute("src"); imgEl.classList.add("hidden");
   } else {
     draftMsgFile = null;
     document.getElementById("mCamInput").value = "";
     document.getElementById("mPdfInput").value = "";
     document.getElementById("mFileInfo").textContent = "Koi file attach nahi hai.";
     const imgEl = document.getElementById("mImgPreview");
-    imgEl.removeAttribute("src");
-    imgEl.classList.add("hidden");
+    imgEl.removeAttribute("src"); imgEl.classList.add("hidden");
   }
 }
 
@@ -564,65 +730,35 @@ function syncSettingsForm() {
   const prev = document.getElementById("setLogoPreview");
   const st = document.getElementById("setLogoStatus");
   if (draftLogoDataUrl) {
-    prev.src = draftLogoDataUrl;
-    prev.classList.remove("hidden");
+    prev.src = draftLogoDataUrl; prev.classList.remove("hidden");
     st.textContent = "Logo select/active hai.";
   } else {
-    prev.removeAttribute("src");
-    prev.classList.add("hidden");
+    prev.removeAttribute("src"); prev.classList.add("hidden");
     st.textContent = "Koi logo set nahi hai.";
   }
 }
 
 async function persistPayloadToSupabase() {
   const payloadObj = {
-    users: users,
-    students: students,
-    papers: papers,
-    notices: notices,
-    simpleMsgs: simpleMsgs,
-    settings: settings,
-    security: security
+    users, students, papers, notices, simpleMsgs, toppers, albumPhotos, settings, security
   };
-
   const { error } = await sb
     .from(STORE_TABLE)
-    .upsert({
-      id: STORE_ROW_ID,
-      payload: payloadObj,
-      updated_at: new Date().toISOString()
-    }, { onConflict: "id" });
-
-  if (error) {
-    setSyncBadge("⚠️ Sync Error", false);
-    throw error;
-  }
+    .upsert({ id: STORE_ROW_ID, payload: payloadObj, updated_at: new Date().toISOString() }, { onConflict: "id" });
+  if (error) { setSyncBadge("⚠️ Sync Error", false); throw error; }
   setSyncBadge("☁️ Supabase Live");
 }
 
 async function saveSchoolSetting() {
-  if (!me || me.role !== "principal") {
-    alert("School setting sirf Principal badal sakte hain.");
-    return;
-  }
+  if (!me || me.role !== "principal") return alert("School setting sirf Principal badal sakte hain.");
   const nName = document.getElementById("setSchoolName").value.trim() || DEFAULT_SCHOOL_NAME;
   const nPin = document.getElementById("setPrincipalPin").value.trim();
   const msgEl = document.getElementById("setMsg");
-
-  if (!nPin || nPin.length < 4) {
-    msgEl.style.color = "#dc2626";
-    msgEl.textContent = "Principal PIN kam az kam 4 characters ka likhein.";
-    return;
-  }
+  if (!nPin || nPin.length < 4) { msgEl.style.color = "#dc2626"; msgEl.textContent = "Principal PIN kam az kam 4 characters ka likhein."; return; }
 
   const pUser = getPrincipalUser() || me;
   users = users.map(u => String(u.id) === String(pUser.id) ? { ...u, role: "principal", pin: nPin, updatedAt: Date.now() } : u);
-  settings = {
-    ...(settings || {}),
-    schoolName: nName,
-    logoDataUrl: draftLogoDataUrl || "",
-    updatedAt: Date.now()
-  };
+  settings = { ...(settings || {}), schoolName: nName, logoDataUrl: draftLogoDataUrl || "", updatedAt: Date.now() };
 
   try {
     await persistPayloadToSupabase();
@@ -637,45 +773,22 @@ async function saveSchoolSetting() {
 
 async function completeFirstPrincipalSetup() {
   const msgEl = document.getElementById("setupMsg");
-  if (getPrincipalUser()) {
-    updateFirstSetupVisibility();
-    msgEl.textContent = "Principal account pehle se mojood hai. Upar se login karein.";
-    return;
-  }
-
+  if (getPrincipalUser()) { updateFirstSetupVisibility(); msgEl.textContent = "Principal account pehle se mojood hai."; return; }
   const name = document.getElementById("setupName").value.trim() || "Principal";
   const id = document.getElementById("setupId").value.trim();
   const pin = document.getElementById("setupPin").value.trim();
   const pinConfirm = document.getElementById("setupPinConfirm").value.trim();
-
-  if (!id || id.length < 3) {
-    msgEl.textContent = "Durust Principal ID likhein (kam az kam 3 characters).";
-    return;
-  }
-  if (!pin || pin.length < 4) {
-    msgEl.textContent = "PIN kam az kam 4 characters ka likhein.";
-    return;
-  }
-  if (pin !== pinConfirm) {
-    msgEl.textContent = "Dono PIN aapas me match nahi kar rahe.";
-    return;
-  }
-
-  users.push({
-    name: name,
-    id: id,
-    role: "principal",
-    pin: pin,
-    createdAt: Date.now()
-  });
-
+  if (!id || id.length < 3) { msgEl.textContent = "Durust Principal ID likhein."; return; }
+  if (!pin || pin.length < 4) { msgEl.textContent = "PIN kam az kam 4 characters ka ho."; return; }
+  if (pin !== pinConfirm) { msgEl.textContent = "Dono PIN match nahi kar rahe."; return; }
+  users.push({ name, id, role: "principal", pin, createdAt: Date.now() });
   try {
     await persistPayloadToSupabase();
     msgEl.textContent = "";
     document.getElementById("loginId").value = id;
     document.getElementById("loginPin").value = pin;
     document.getElementById("loginMsg").style.color = "#16a34a";
-    document.getElementById("loginMsg").textContent = "Principal ID aur PIN save ho gaya! Ab Login button dabayein.";
+    document.getElementById("loginMsg").textContent = "Principal ID aur PIN save ho gaya! Ab Login dabayein.";
     updateFirstSetupVisibility();
   } catch (err) {
     msgEl.textContent = "Setup save nahi ho saka: " + (err.message || "Supabase error");
@@ -686,20 +799,11 @@ function startBulkQueue(msgText) {
   if (!canEdit()) return;
   const seenPhones = new Set();
   const list = [];
-
   students.forEach(s => {
     const ph = cleanPhone(s.phone);
-    if (ph && ph.length >= 10 && !seenPhones.has(ph)) {
-      seenPhones.add(ph);
-      list.push({ name: s.name, sid: s.sid, phone: ph });
-    }
+    if (ph && ph.length >= 10 && !seenPhones.has(ph)) { seenPhones.add(ph); list.push({ name: s.name, sid: s.sid, phone: ph }); }
   });
-
-  if (!list.length) {
-    alert("Kisi bache ke record me durust WhatsApp number mojood nahi hai.");
-    return;
-  }
-
+  if (!list.length) return alert("Kisi bache ke record me durust WhatsApp number mojood nahi hai.");
   waQueue = { items: list, index: 0, msg: msgText };
   updateQueueUI();
   openWhatsApp(list[0].phone, msgText);
@@ -708,10 +812,7 @@ function startBulkQueue(msgText) {
 function nextBulkQueue() {
   if (!waQueue.items.length) return;
   waQueue.index += 1;
-  if (waQueue.index >= waQueue.items.length) {
-    stopBulkQueue("Tamam WhatsApp numbers ki queue mukammal ho gayi.");
-    return;
-  }
+  if (waQueue.index >= waQueue.items.length) { stopBulkQueue("Tamam WhatsApp numbers ki queue mukammal ho gayi."); return; }
   updateQueueUI();
   openWhatsApp(waQueue.items[waQueue.index].phone, waQueue.msg);
 }
@@ -724,31 +825,17 @@ function stopBulkQueue(doneNote) {
 
 function updateQueueUI() {
   const box = document.getElementById("waQueueBox");
-  if (!waQueue.items.length) {
-    box.classList.add("hidden");
-    return;
-  }
+  if (!waQueue.items.length) { box.classList.add("hidden"); return; }
   box.classList.remove("hidden");
   const item = waQueue.items[waQueue.index];
-  document.getElementById("waQueueStatus").textContent =
-    `Bulk WhatsApp Queue: ${waQueue.index + 1} / ${waQueue.items.length}`;
-  document.getElementById("waQueueTarget").textContent =
-    `Mojooda Number: ${item.name} (${item.sid}) - ${item.phone}`;
+  document.getElementById("waQueueStatus").textContent = `Bulk WhatsApp Queue: ${waQueue.index + 1} / ${waQueue.items.length}`;
+  document.getElementById("waQueueTarget").textContent = `Mojooda Number: ${item.name} (${item.sid}) - ${item.phone}`;
 }
 
 async function refreshAllData() {
-  const { data, error } = await sb
-    .from(STORE_TABLE)
-    .select("id, payload")
-    .eq("id", STORE_ROW_ID)
-    .maybeSingle();
-
-  if (error) {
-    setSyncBadge("⚠️ Sync Error", false);
-    return;
-  }
+  const { data, error } = await sb.from(STORE_TABLE).select("id, payload").eq("id", STORE_ROW_ID).maybeSingle();
+  if (error) { setSyncBadge("⚠️ Sync Error", false); return; }
   setSyncBadge("☁️ Supabase Live");
-
   const p = (data && data.payload && typeof data.payload === "object") ? data.payload : {};
 
   users = Array.isArray(p.users) ? p.users : [];
@@ -756,37 +843,36 @@ async function refreshAllData() {
   papers = Array.isArray(p.papers) ? p.papers.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)) : [];
   notices = Array.isArray(p.notices) ? p.notices.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)) : [];
   simpleMsgs = Array.isArray(p.simpleMsgs) ? p.simpleMsgs.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)) : [];
+  toppers = Array.isArray(p.toppers) ? p.toppers.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)) : [];
+  albumPhotos = Array.isArray(p.albumPhotos) ? p.albumPhotos.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)) : [];
 
   if (p.settings && typeof p.settings === "object") {
     settings = {
       schoolName: DEFAULT_SCHOOL_NAME,
       logoDataUrl: (settings && settings.logoDataUrl) || "",
+      defaultPaperFund: 0,
+      defaultStationery: 0,
+      passMark: 33,
       ...p.settings,
       logoDataUrl: p.settings.logoDataUrl || (settings && settings.logoDataUrl) || ""
     };
-  } else {
-    settings = { schoolName: DEFAULT_SCHOOL_NAME, logoDataUrl: (settings && settings.logoDataUrl) || "" };
   }
   applyBranding();
 
   if (p.security && typeof p.security === "object") {
     security = { failedAttempts: 0, lockUntil: 0, lastPrincipalLogin: "", ...p.security };
   }
-
   storeLoaded = true;
   updateFirstSetupVisibility();
-
   if (me) {
     const updatedMe = users.find(u => String(u.id).toLowerCase() === String(me.id).toLowerCase());
     if (updatedMe) me = updatedMe;
   }
-
   render();
 }
 
 function startRealtimeSync() {
   refreshAllData();
-
   sb.channel("genius-school-app-store")
     .on("postgres_changes", { event: "*", schema: "public", table: STORE_TABLE }, refreshAllData)
     .subscribe((status) => {
@@ -814,57 +900,32 @@ async function doLogin() {
   const msg = document.getElementById("loginMsg");
   msg.style.color = "#dc2626";
   const now = Date.now();
-
   if (security.lockUntil && now < security.lockUntil) {
-    const remSec = Math.ceil((security.lockUntil - now) / 1000);
-    msg.textContent = "Login temporarily locked. " + remSec + " seconds baad dobara koshish karein.";
+    msg.textContent = "Login temporarily locked. " + Math.ceil((security.lockUntil - now) / 1000) + "s baad try karein.";
     return;
   }
-
   const r = String(document.getElementById("role").value || "").trim().toLowerCase();
   const id = String(document.getElementById("loginId").value || "").trim();
   const pin = String(document.getElementById("loginPin").value || "").trim();
-
-  if (!id || !pin) {
-    msg.textContent = "ID aur PIN dono likhein.";
-    return;
-  }
-
-  if (!storeLoaded) {
-    await refreshAllData();
-  }
+  if (!id || !pin) { msg.textContent = "ID aur PIN dono likhein."; return; }
+  if (!storeLoaded) await refreshAllData();
 
   const pUser = getPrincipalUser();
   if (pUser && r !== "principal" && id.toLowerCase() === String(pUser.id).toLowerCase()) {
     await recordFailedAttempt(msg, "Principal ID sirf Principal role ke liye mehdood hai.");
     return;
   }
+  const found = users.find(x => String(x.id || "").trim().toLowerCase() === id.toLowerCase() && String(x.role || "").trim().toLowerCase() === r);
+  if (!found) { await recordFailedAttempt(msg, "Ye ID is role ke sath mojood nahi hai."); return; }
+  if (String(found.pin || "").trim() !== pin) { await recordFailedAttempt(msg, "ID ya PIN galat hai."); return; }
 
-  const found = users.find(
-    x => String(x.id || "").trim().toLowerCase() === id.toLowerCase() &&
-         String(x.role || "").trim().toLowerCase() === r
-  );
-
-  if (!found) {
-    await recordFailedAttempt(msg, "Ye ID is role ke sath mojood nahi hai.");
-    return;
-  }
-  if (String(found.pin || "").trim() !== pin) {
-    await recordFailedAttempt(msg, "ID ya PIN galat hai.");
-    return;
-  }
-
-  security.failedAttempts = 0;
-  security.lockUntil = 0;
-  if (found.role === "principal") {
-    security.lastPrincipalLogin = new Date().toLocaleString();
-  }
+  security.failedAttempts = 0; security.lockUntil = 0;
+  if (found.role === "principal") security.lastPrincipalLogin = new Date().toLocaleString();
   await persistPayloadToSupabase().catch(() => {});
 
   me = found;
   msg.textContent = "";
-  document.getElementById("loginId").value = "";
-  document.getElementById("loginPin").value = "";
+  document.getElementById("loginId").value = ""; document.getElementById("loginPin").value = "";
   document.getElementById("loginBox").classList.add("hidden");
   document.getElementById("app").classList.remove("hidden");
   document.getElementById("who").textContent = (me.name || "Principal") + " (" + me.role + " | " + me.id + ")";
@@ -887,8 +948,7 @@ function logout() {
   me = null;
   document.getElementById("app").classList.add("hidden");
   document.getElementById("loginBox").classList.remove("hidden");
-  document.getElementById("loginId").value = "";
-  document.getElementById("loginPin").value = "";
+  document.getElementById("loginId").value = ""; document.getElementById("loginPin").value = "";
   document.getElementById("loginMsg").textContent = "";
   updateFirstSetupVisibility();
 }
@@ -896,9 +956,7 @@ function logout() {
 function showTab(tabId) {
   if (!me) return;
   if ((tabId === "users" || tabId === "setting") && me.role !== "principal") tabId = "dash";
-  ["dash", "stud", "att", "fee", "res", "paper", "notice", "msg", "users", "setting"].forEach(id => {
-    document.getElementById(id).classList.add("hidden");
-  });
+  ["dash", "stud", "att", "fee", "res", "paper", "notice", "msg", "users", "setting"].forEach(id => document.getElementById(id).classList.add("hidden"));
   document.getElementById(tabId).classList.remove("hidden");
   document.querySelectorAll(".tabs button").forEach(btn => btn.classList.remove("active"));
   const activeBtn = document.getElementById("t-" + tabId);
@@ -917,25 +975,24 @@ async function addStudent() {
   const feeRaw = document.getElementById("sFee").value.trim();
   const fee = feeRaw === "" ? 0 : Number(feeRaw);
   const msg = document.getElementById("sMsg");
-
   if (!n || !sid) { msg.style.color = "#dc2626"; msg.textContent = "Naam aur ID zaroori hai."; return; }
   if (isNaN(fee) || fee < 0) { msg.style.color = "#dc2626"; msg.textContent = "Fees durust number me likhein."; return; }
   if (students.some(s => String(s.sid).toLowerCase() === sid.toLowerCase())) { msg.style.color = "#dc2626"; msg.textContent = "Ye ID pehle se hai."; return; }
 
-  students.push({
-    name: n, sid: sid, cls: cls, pid: pid, phone: ph,
-    fee: fee, paid: 0, present: false, marks: "", updatedAt: Date.now()
-  });
+  const mKey = currentMonthKey();
+  const pf = Math.max(0, toNum(settings && settings.defaultPaperFund, 0));
+  const stn = Math.max(0, toNum(settings && settings.defaultStationery, 0));
+  const feeLedger = { [mKey]: { tuition: fee, paperFund: pf, stationery: stn, paid: 0, note: "" } };
+  const sum = getStudentBakayaSummary({ fee, paid: 0, feeLedger });
 
+  students.push({ name: n, sid, cls, pid, phone: ph, fee: sum.totalDue, paid: 0, feeLedger, present: false, marks: "", subjectsResult: [], updatedAt: Date.now() });
   try {
     await persistPayloadToSupabase();
     ["sName", "sId", "sClass", "sPid", "sPhone", "sFee"].forEach(id => { document.getElementById(id).value = ""; });
-    msg.style.color = "#16a34a";
-    msg.textContent = "Supabase me save ho gaya.";
+    msg.style.color = "#16a34a"; msg.textContent = "Supabase me save ho gaya.";
     render();
   } catch (err) {
-    msg.style.color = "#dc2626";
-    msg.textContent = "Save nahi ho saka: " + (err.message || "Supabase error");
+    msg.style.color = "#dc2626"; msg.textContent = "Save nahi ho saka: " + (err.message || "Supabase error");
   }
 }
 
@@ -948,59 +1005,28 @@ async function addPaper() {
   const date = document.getElementById("pDate").value.trim();
   const details = document.getElementById("pDetails").value.trim();
   const msg = document.getElementById("pMsg");
-
-  if (!title || !details) {
-    msg.style.color = "#dc2626";
-    msg.textContent = "Title aur tafseel zaroori hai.";
-    return;
-  }
+  if (!title || !details) { msg.style.color = "#dc2626"; msg.textContent = "Title aur tafseel zaroori hai."; return; }
 
   const id = "PPR-" + Date.now();
-  let attMeta = null;
-  let storagePath = "";
-  let fileUrl = "";
-
+  let attMeta = null, storagePath = "", fileUrl = "";
   if (draftPaperFile && draftPaperFile.file) {
     sessionFiles[id] = draftPaperFile.file;
     try {
       const up = await uploadToSyllabusBucket("papers", draftPaperFile);
-      if (up) {
-        storagePath = up.storagePath;
-        fileUrl = up.fileUrl;
-        attMeta = up.attachment;
-      }
+      if (up) { storagePath = up.storagePath; fileUrl = up.fileUrl; attMeta = up.attachment; }
     } catch (err) {
-      console.error("Paper upload error:", err);
-      msg.style.color = "#dc2626";
-      msg.textContent = "Storage upload fail: " + (err.message || "bucket error");
-      return;
+      msg.style.color = "#dc2626"; msg.textContent = "Storage upload fail: " + (err.message || "bucket error"); return;
     }
   }
-
-  papers.unshift({
-    id: id,
-    type: pType,
-    title: title,
-    cls: cls,
-    sid: sid,
-    date: date,
-    details: details,
-    storagePath: storagePath,
-    fileUrl: fileUrl,
-    attachment: attMeta,
-    createdAt: Date.now()
-  });
-
+  papers.unshift({ id, type: pType, title, cls, sid, date, details, storagePath, fileUrl, attachment: attMeta, createdAt: Date.now() });
   try {
     await persistPayloadToSupabase();
     ["pTitle", "pClass", "pSid", "pDate", "pDetails"].forEach(x => { document.getElementById(x).value = ""; });
     clearDraftFile("paper");
-    msg.style.color = "#16a34a";
-    msg.textContent = pType + " save ho gaya.";
+    msg.style.color = "#16a34a"; msg.textContent = pType + " save ho gaya.";
     render();
   } catch (err) {
-    msg.style.color = "#dc2626";
-    msg.textContent = "Save nahi ho saka: " + (err.message || "Supabase error");
+    msg.style.color = "#dc2626"; msg.textContent = "Save nahi ho saka: " + (err.message || "Supabase error");
   }
 }
 
@@ -1011,38 +1037,17 @@ async function addNotice() {
   const title = document.getElementById("nTitle").value.trim();
   const body = document.getElementById("nBody").value.trim();
   const msg = document.getElementById("nMsg");
+  if (!title || !body) { msg.style.color = "#dc2626"; msg.textContent = "Notice title aur matan zaroori hai."; return; }
+  if (mode === "single" && !targetSid) { msg.style.color = "#dc2626"; msg.textContent = "Kisi aik bache/parent ko select karein."; return; }
 
-  if (!title || !body) {
-    msg.style.color = "#dc2626";
-    msg.textContent = "Notice title aur matan zaroori hai.";
-    return;
-  }
-  if (mode === "single" && !targetSid) {
-    msg.style.color = "#dc2626";
-    msg.textContent = "Kisi aik bache/parent ko select karein.";
-    return;
-  }
-
-  notices.unshift({
-    id: "NTC-" + Date.now(),
-    mode: mode,
-    targetSid: targetSid,
-    title: title,
-    body: body,
-    createdAt: Date.now(),
-    dateText: new Date().toLocaleDateString()
-  });
-
+  notices.unshift({ id: "NTC-" + Date.now(), mode, targetSid, title, body, createdAt: Date.now(), dateText: new Date().toLocaleDateString() });
   try {
     await persistPayloadToSupabase();
-    document.getElementById("nTitle").value = "";
-    document.getElementById("nBody").value = "";
-    msg.style.color = "#16a34a";
-    msg.textContent = mode === "all" ? "Sab ke liye Notice save ho gaya." : "Selected ke liye Notice save ho gaya.";
+    document.getElementById("nTitle").value = ""; document.getElementById("nBody").value = "";
+    msg.style.color = "#16a34a"; msg.textContent = "Notice save ho gaya.";
     render();
   } catch (err) {
-    msg.style.color = "#dc2626";
-    msg.textContent = "Save nahi ho saka: " + (err.message || "Supabase error");
+    msg.style.color = "#dc2626"; msg.textContent = "Save nahi ho saka: " + (err.message || "Supabase error");
   }
 }
 
@@ -1051,56 +1056,28 @@ async function addSimpleMsg() {
   const targetSid = document.getElementById("mTargetSid").value.trim();
   const text = document.getElementById("mText").value.trim();
   const msg = document.getElementById("mMsg");
-
-  if (!targetSid || !text) {
-    msg.style.color = "#dc2626";
-    msg.textContent = "Bacha/Parent select karein aur message likhein.";
-    return;
-  }
+  if (!targetSid || !text) { msg.style.color = "#dc2626"; msg.textContent = "Bacha/Parent select karein aur message likhein."; return; }
 
   const id = "MSG-" + Date.now();
-  let attMeta = null;
-  let storagePath = "";
-  let fileUrl = "";
-
+  let attMeta = null, storagePath = "", fileUrl = "";
   if (draftMsgFile && draftMsgFile.file) {
     sessionFiles[id] = draftMsgFile.file;
     try {
       const up = await uploadToSyllabusBucket("messages", draftMsgFile);
-      if (up) {
-        storagePath = up.storagePath;
-        fileUrl = up.fileUrl;
-        attMeta = up.attachment;
-      }
+      if (up) { storagePath = up.storagePath; fileUrl = up.fileUrl; attMeta = up.attachment; }
     } catch (err) {
-      console.error("Message upload error:", err);
-      msg.style.color = "#dc2626";
-      msg.textContent = "Storage upload fail: " + (err.message || "bucket error");
-      return;
+      msg.style.color = "#dc2626"; msg.textContent = "Storage upload fail: " + (err.message || "bucket error"); return;
     }
   }
-
-  simpleMsgs.unshift({
-    id: id,
-    targetSid: targetSid,
-    text: text,
-    createdAt: Date.now(),
-    dateText: new Date().toLocaleDateString(),
-    storagePath: storagePath,
-    fileUrl: fileUrl,
-    attachment: attMeta
-  });
-
+  simpleMsgs.unshift({ id, targetSid, text, createdAt: Date.now(), dateText: new Date().toLocaleDateString(), storagePath, fileUrl, attachment: attMeta });
   try {
     await persistPayloadToSupabase();
     document.getElementById("mText").value = "";
     clearDraftFile("msg");
-    msg.style.color = "#16a34a";
-    msg.textContent = "Simple message save ho gaya.";
+    msg.style.color = "#16a34a"; msg.textContent = "Simple message save ho gaya.";
     render();
   } catch (err) {
-    msg.style.color = "#dc2626";
-    msg.textContent = "Save nahi ho saka: " + (err.message || "Supabase error");
+    msg.style.color = "#dc2626"; msg.textContent = "Save nahi ho saka: " + (err.message || "Supabase error");
   }
 }
 
@@ -1110,17 +1087,9 @@ async function addUser() {
   const id = document.getElementById("uId").value.trim();
   const r = document.getElementById("uRole").value;
   const pin = document.getElementById("uPin").value.trim();
-
-  if (!n || !id || !pin) {
-    alert("Naam, ID aur PIN teeno likhein.");
-    return;
-  }
-  if (users.some(u => String(u.id).toLowerCase() === id.toLowerCase())) {
-    alert("Ye ID pehle se hai.");
-    return;
-  }
-
-  users.push({ name: n, id: id, role: r, pin: pin, createdAt: Date.now() });
+  if (!n || !id || !pin) return alert("Naam, ID aur PIN teeno likhein.");
+  if (users.some(u => String(u.id).toLowerCase() === id.toLowerCase())) return alert("Ye ID pehle se hai.");
+  users.push({ name: n, id, role: r, pin, createdAt: Date.now() });
   try {
     await persistPayloadToSupabase();
     ["uName", "uId", "uPin"].forEach(x => { document.getElementById(x).value = ""; });
@@ -1132,18 +1101,46 @@ async function addUser() {
 }
 
 function populateStudentDropdowns() {
-  const nSel = document.getElementById("nTargetSid");
-  const mSel = document.getElementById("mTargetSid");
-  const prevN = nSel.value;
-  const prevM = mSel.value;
-
   const opts = '<option value="">-- Bacha / Parent Select Karein --</option>' +
     students.map(s => `<option value="${s.sid}">${s.name} (${s.sid} | Class ${s.cls || "-"})</option>`).join("");
+  ["nTargetSid", "mTargetSid", "rStudentSid"].forEach(id => {
+    const sel = document.getElementById(id);
+    if (!sel) return;
+    const prev = sel.value;
+    sel.innerHTML = opts;
+    if (prev) sel.value = prev;
+  });
+}
 
-  nSel.innerHTML = opts;
-  mSel.innerHTML = opts;
-  if (prevN) nSel.value = prevN;
-  if (prevM) mSel.value = prevM;
+function renderMediaSections() {
+  const isP = Boolean(me && me.role === "principal");
+  const albCtrl = document.getElementById("albumControls");
+  if (albCtrl) albCtrl.classList.toggle("hidden", !isP);
+
+  const albList = document.getElementById("albumList");
+  if (albList) {
+    albList.innerHTML = albumPhotos.map(item => {
+      const url = item.fileUrl || item.url || "";
+      return `<div class="row" style="flex:1;min-width:190px;max-width:260px">
+        ${url ? `<img src="${url}" alt="${item.title || "Album"}" class="previewImg" style="max-width:100%;margin-top:0">` : ""}
+        <b style="display:block;margin-top:6px">${item.title || "School Function"}</b>
+        <span class="small">${item.dateText || ""}</span>
+        ${isP ? `<br><button type="button" class="red act-del-album" data-aid="${item.id}" style="margin-top:6px">Delete</button>` : ""}
+      </div>`;
+    }).join("") || '<p class="small">Abhi koi function photo upload nahi hui.</p>';
+  }
+
+  const tList = document.getElementById("topperList");
+  if (tList) {
+    tList.innerHTML = toppers.map(t => {
+      const url = t.fileUrl || t.url || "";
+      return `<div class="row" style="flex:1;min-width:170px;max-width:230px">
+        ${url ? `<img src="${url}" alt="${t.name || "Topper"}" class="previewImg" style="max-width:100%;margin-top:0">` : ""}
+        <b style="display:block;margin-top:6px">${t.name || "Topper"}</b>
+        ${isP ? `<button type="button" class="red act-del-topper" data-tid="${t.id}" style="margin-top:6px">Delete</button>` : ""}
+      </div>`;
+    }).join("") || '<p class="small">Koi topper photo add nahi hui.</p>';
+  }
 }
 
 function render() {
@@ -1158,8 +1155,8 @@ function render() {
   const total = vis.length;
   const pres = vis.filter(s => Boolean(s.present)).length;
   const absent = Math.max(0, total - pres);
-  const paidSum = vis.reduce((a, s) => a + Math.max(0, toNum(s.paid)), 0);
-  const baqiSum = vis.reduce((a, s) => a + getBaqi(s), 0);
+  const paidSum = vis.reduce((a, s) => a + getStudentBakayaSummary(s).totalPaid, 0);
+  const baqiSum = vis.reduce((a, s) => a + getStudentBakayaSummary(s).totalRemaining, 0);
 
   document.getElementById("dTotal").textContent = total;
   document.getElementById("dPresent").textContent = pres;
@@ -1169,22 +1166,18 @@ function render() {
   document.getElementById("dNote").textContent = (me.role === "parent" || me.role === "student")
     ? "Privacy: Aap sirf apni ID se munsalik record dekh rahe hain."
     : "Privacy: Dashboard par sirf kul ginti mojood hai.";
-
   document.getElementById("dAudit").textContent = (me.role === "principal" && security.lastPrincipalLogin)
-    ? "Last Principal Login: " + security.lastPrincipalLogin
-    : "";
+    ? "Last Principal Login: " + security.lastPrincipalLogin : "";
 
   const q = (document.getElementById("sSearch").value || "").toLowerCase().trim();
   const list = vis.filter(s => (s.name || "").toLowerCase().includes(q) || (s.sid || "").toLowerCase().includes(q));
 
   document.getElementById("sList").innerHTML = list.map(s => {
-    const fee = Math.max(0, toNum(s.fee));
-    const paid = Math.max(0, toNum(s.paid));
-    const baqi = getBaqi(s);
+    const sum = getStudentBakayaSummary(s);
     const extra = canEdit() ? ` | Parent: ${s.pid || "-"} | Phone: ${s.phone || "-"}` : "";
     return `<div class="row">
       <b>${s.name}</b> (${s.sid}) - Class: ${s.cls || "-"}${extra}<br>
-      <span class="small">Fees: ${fee} | Jama: ${paid} | Baqi: ${baqi}</span><br>
+      <span class="small">Kul Fees: ${sum.totalDue} | Jama: ${sum.totalPaid} | Bakaya: ${sum.totalRemaining}</span><br>
       ${canEdit() ? `<button type="button" class="act-edit-stud" data-sid="${s.sid}" style="margin-top:6px">Edit</button>` : ""}
       ${me.role === "principal" ? ` <button type="button" class="red act-del-stud" data-sid="${s.sid}" style="margin-top:6px">Delete</button>` : ""}
     </div>`;
@@ -1198,41 +1191,55 @@ function render() {
     </div>`;
   }).join("") || '<p class="small">Koi data nahi.</p>';
 
+  const fMonthInput = document.getElementById("fMonth");
+  const activeMonth = (fMonthInput && fMonthInput.value) ? fMonthInput.value : currentMonthKey();
+  if (fMonthInput && !fMonthInput.value) fMonthInput.value = activeMonth;
+  const fPaperInput = document.getElementById("fPaperFund");
+  const fStatInput = document.getElementById("fStationery");
+  if (fPaperInput && document.activeElement !== fPaperInput && fPaperInput.value === "") fPaperInput.value = String(Math.max(0, toNum(settings && settings.defaultPaperFund, 0)));
+  if (fStatInput && document.activeElement !== fStatInput && fStatInput.value === "") fStatInput.value = String(Math.max(0, toNum(settings && settings.defaultStationery, 0)));
+
   document.getElementById("fList").innerHTML = vis.map(s => {
-    const fee = Math.max(0, toNum(s.fee));
-    const paid = Math.max(0, toNum(s.paid));
-    const baqi = getBaqi(s);
-    const txt = `Assalam-o-Alaikum! ${s.name} ki Fees Jama: Rs.${paid}, Baqi: Rs.${baqi} hai. - ${sName}`;
+    const sum = getStudentBakayaSummary(s);
+    const mRow = getStudentMonthLedger(s, activeMonth);
+    const bakayaMonthsText = sum.unpaidMonths.length ? sum.unpaidMonths.join(", ") : "Koi bakaya nahi";
+    const paidMonthsText = sum.paidMonths.length ? sum.paidMonths.join(", ") : "Koi mukammal nahi";
+    const txt = `Assalam-o-Alaikum! ${s.name} (${activeMonth}) Kul: Rs.${sum.totalDue}, Jama: Rs.${sum.totalPaid}, Bakaya: Rs.${sum.totalRemaining} (Bakaya months: ${bakayaMonthsText}). - ${sName}`;
     return `<div class="row">
       <b>${s.name}</b> (${s.sid}) - Class: ${s.cls || "-"}<br>
-      <span class="small">Kul Fees: ${fee} | Jama: ${paid} | Baqi: ${baqi}</span><br>
+      <span class="small">Kul: <b>Rs.${sum.totalDue}</b> | Jama: <b>Rs.${sum.totalPaid}</b> | Bakaya: <b>Rs.${sum.totalRemaining}</b></span><br>
+      <span class="small">${activeMonth} Detail: Tuition Rs.${mRow.tuition} + Paper Fund Rs.${mRow.paperFund} + Stationery Rs.${mRow.stationery} | Paid Rs.${mRow.paid} | Remaining Rs.${mRow.remaining}</span><br>
+      <span class="small">Kis month ki bakaya: <b>${bakayaMonthsText}</b> | Paid months: ${paidMonthsText}</span><br>
       ${canEdit() ? `<button type="button" class="green act-add-fee" data-sid="${s.sid}" style="margin-top:6px">Fees Jama Karo</button>` : ""}
-      ${me.role === "principal" ? ` <button type="button" class="act-edit-fee" data-sid="${s.sid}" style="margin-top:6px">Fees Badlo</button>` : ""}
+      ${me.role === "principal" ? ` <button type="button" class="act-edit-fee" data-sid="${s.sid}" style="margin-top:6px">Fees / Funds Badlo</button>` : ""}
       ${canEdit() ? ` <button type="button" class="wa act-wa-sid" data-sid="${s.sid}" data-msg="${encodeURIComponent(txt)}" style="margin-top:6px">📱 WhatsApp pe Fees Bhejo</button>` : ""}
     </div>`;
   }).join("") || '<p class="small">Koi data nahi.</p>';
 
+  const defPass = Math.max(1, toNum(settings && settings.passMark, 33));
   document.getElementById("rList").innerHTML = vis.map(s => {
-    const gr = grade(s.marks);
-    const has = !(s.marks === "" || s.marks === null || s.marks === undefined || isNaN(Number(s.marks)));
-    const disp = has ? `${s.marks} - Grade ${gr}` : "Abhi darj nahi";
-    const waR = has ? `${s.marks} Number, Grade ${gr}` : "Abhi nahi aya";
-    const txt = `Assalam-o-Alaikum! ${s.name} ka Paper Result: ${waR} - ${sName}`;
+    const ev = evaluateStudentSubjects(s, defPass);
+    const subChips = ev.hasSubjects
+      ? ev.items.map(it => `<span class="small" style="display:inline-block;margin:2px 4px 2px 0;padding:2px 7px;border-radius:6px;background:${it.passed ? "#dcfce7" : "#fee2e2"};color:${it.passed ? "#166534" : "#991b1b"}"><b>${it.name}</b>: ${it.marks} (${it.status})</span>`).join("")
+      : `<span class="small">Subjects darj nahi</span>`;
+    const summaryText = ev.hasSubjects ? `Avg ${ev.avg}% | ${ev.status} | Grade ${ev.gradeText}` : (ev.avg !== null ? `${ev.avg} - ${ev.status} - Grade ${ev.gradeText}` : "Abhi darj nahi");
+    const waSubText = ev.hasSubjects ? ev.items.map(it => `${it.name}: ${it.marks} (${it.status})`).join(", ") : summaryText;
+    const txt = `Assalam-o-Alaikum! ${s.name} ka Result: ${waSubText} | Overall: ${ev.status} (${ev.gradeText}) - ${sName}`;
+    const badgeColor = ev.status === "Pass" ? "#16a34a" : (ev.status === "Fail" ? "#dc2626" : "#475569");
     return `<div class="row">
-      <b>${s.name}</b> (${s.sid}) - Class: ${s.cls || "-"} - Result: <b>${disp}</b><br>
-      ${canEdit() ? `<button type="button" class="act-set-marks" data-sid="${s.sid}" style="margin-top:6px">Paper ka Number Dalo</button> <button type="button" class="wa act-wa-sid" data-sid="${s.sid}" data-msg="${encodeURIComponent(txt)}" style="margin-top:6px">📱 WhatsApp pe Result Bhejo</button>` : ""}
+      <b>${s.name}</b> (${s.sid}) - Class: ${s.cls || "-"} - Overall: <b style="color:${badgeColor}">${summaryText}</b><br>
+      <div style="margin-top:4px">${subChips}</div>
+      ${canEdit() ? `<button type="button" class="act-set-marks" data-sid="${s.sid}" style="margin-top:6px">Overall / Quick Marks</button> <button type="button" class="wa act-wa-sid" data-sid="${s.sid}" data-msg="${encodeURIComponent(txt)}" style="margin-top:6px">📱 WhatsApp pe Result Bhejo</button>` : ""}
     </div>`;
   }).join("") || '<p class="small">Koi data nahi.</p>';
 
-  const visiblePapers = canEdit()
-    ? papers
-    : papers.filter(p => {
-        const pSid = String(p.sid || "").trim().toLowerCase();
-        const pCls = String(p.cls || "").trim().toLowerCase();
-        if (pSid) return visSids.has(pSid);
-        if (pCls) return visClasses.has(pCls);
-        return false;
-      });
+  const visiblePapers = canEdit() ? papers : papers.filter(p => {
+    const pSid = String(p.sid || "").trim().toLowerCase();
+    const pCls = String(p.cls || "").trim().toLowerCase();
+    if (pSid) return visSids.has(pSid);
+    if (pCls) return visClasses.has(pCls);
+    return false;
+  });
 
   document.getElementById("pList").innerHTML = visiblePapers.map(p => {
     const att = p.attachment;
@@ -1241,7 +1248,6 @@ function render() {
     const waTxt = `Assalam-o-Alaikum! [${p.type}] ${p.title} | Class: ${p.cls || "All"} | Date: ${p.date || "-"} - ${p.details}${attText}${url ? " | Link: " + url : ""} - ${sName}`;
     const targetStudent = p.sid ? students.find(s => String(s.sid).toLowerCase() === String(p.sid).toLowerCase()) : null;
     const hasLiveFile = Boolean(sessionFiles[p.id]);
-
     return `<div class="row">
       <b>[${p.type}] ${p.title}</b><br>
       <span class="small">Class: ${p.cls || "-"} | Student ID: ${p.sid || "Class/Sab"} | Date: ${p.date || "-"}</span><br>
@@ -1254,10 +1260,7 @@ function render() {
     </div>`;
   }).join("") || '<p class="small">Koi Paper / Test / Syllabus mojood nahi.</p>';
 
-  const visibleNotices = canEdit()
-    ? notices
-    : notices.filter(n => n.mode === "all" || (n.mode === "single" && visSids.has(String(n.targetSid || "").toLowerCase())));
-
+  const visibleNotices = canEdit() ? notices : notices.filter(n => n.mode === "all" || (n.mode === "single" && visSids.has(String(n.targetSid || "").toLowerCase())));
   document.getElementById("nList").innerHTML = visibleNotices.map(n => {
     const modeLbl = n.mode === "all" ? "Sab Ko Aik Sath" : ("Sirf Aik Ko (" + (n.targetSid || "-") + ")");
     const waTxt = `Assalam-o-Alaikum! Notice (${n.title}): ${n.body} - ${sName}`;
@@ -1270,17 +1273,13 @@ function render() {
     </div>`;
   }).join("") || '<p class="small">Koi notice mojood nahi.</p>';
 
-  const visibleMsgs = canEdit()
-    ? simpleMsgs
-    : simpleMsgs.filter(m => visSids.has(String(m.targetSid || "").toLowerCase()));
-
+  const visibleMsgs = canEdit() ? simpleMsgs : simpleMsgs.filter(m => visSids.has(String(m.targetSid || "").toLowerCase()));
   document.getElementById("mList").innerHTML = visibleMsgs.map(m => {
     const att = m.attachment;
     const url = m.fileUrl || att?.url || att?.publicUrl || "";
     const attText = att ? ` | File (${att.kind}): ${att.name}` : "";
     const waTxt = `Assalam-o-Alaikum! ${m.text}${attText}${url ? " | Link: " + url : ""} - ${sName}`;
     const hasLiveFile = Boolean(sessionFiles[m.id]);
-
     return `<div class="row">
       <b>💬 Message</b> <span class="small">(To ID: ${m.targetSid} | ${m.dateText || m.createdAt || ""})</span><br>
       <p class="small" style="margin:6px 0;color:#0f172a">${m.text}</p>
@@ -1300,28 +1299,21 @@ function render() {
       </div>`
     ).join("");
   }
+
+  renderMediaSections();
 }
 
 document.getElementById("loginBtn").addEventListener("click", doLogin);
-document.getElementById("loginPin").addEventListener("keydown", function(e) {
-  if (e.key === "Enter") doLogin();
-});
+document.getElementById("loginPin").addEventListener("keydown", function(e) { if (e.key === "Enter") doLogin(); });
 document.getElementById("saveSetupBtn").addEventListener("click", completeFirstPrincipalSetup);
 document.getElementById("logoutBtn").addEventListener("click", logout);
-document.querySelectorAll(".tabs button").forEach(b => {
-  b.addEventListener("click", function() { showTab(this.getAttribute("data-tab")); });
-});
+document.querySelectorAll(".tabs button").forEach(b => b.addEventListener("click", function() { showTab(this.getAttribute("data-tab")); }));
 
-document.getElementById("nMode").addEventListener("change", function() {
-  document.getElementById("nTargetSid").classList.toggle("hidden", this.value !== "single");
-});
-
+document.getElementById("nMode").addEventListener("change", function() { document.getElementById("nTargetSid").classList.toggle("hidden", this.value !== "single"); });
 document.getElementById("waQueueNextBtn").addEventListener("click", nextBulkQueue);
 document.getElementById("waQueueStopBtn").addEventListener("click", function() { stopBulkQueue(); });
 
-document.getElementById("logoPickBtn").addEventListener("click", function() {
-  document.getElementById("logoFileInput").click();
-});
+document.getElementById("logoPickBtn").addEventListener("click", function() { document.getElementById("logoFileInput").click(); });
 document.getElementById("logoFileInput").addEventListener("change", function(e) {
   const file = e.target.files && e.target.files[0];
   if (!file) return;
@@ -1329,42 +1321,120 @@ document.getElementById("logoFileInput").addEventListener("change", function(e) 
   reader.onload = function(ev) {
     draftLogoDataUrl = String(ev.target.result || "");
     const prev = document.getElementById("setLogoPreview");
-    prev.src = draftLogoDataUrl;
-    prev.classList.remove("hidden");
+    prev.src = draftLogoDataUrl; prev.classList.remove("hidden");
     document.getElementById("setLogoStatus").textContent = "Logo select ho gaya: " + file.name + " (Save button dabayein)";
   };
-  reader.readAsDataURL(file);
-  e.target.value = "";
+  reader.readAsDataURL(file); e.target.value = "";
 });
 document.getElementById("logoRemoveBtn").addEventListener("click", function() {
-  draftLogoDataUrl = "";
-  document.getElementById("logoFileInput").value = "";
+  draftLogoDataUrl = ""; document.getElementById("logoFileInput").value = "";
   const prev = document.getElementById("setLogoPreview");
-  prev.removeAttribute("src");
-  prev.classList.add("hidden");
+  prev.removeAttribute("src"); prev.classList.add("hidden");
   document.getElementById("setLogoStatus").textContent = "Logo hata diya gaya hai (Save button dabayein).";
 });
 document.getElementById("saveSettingBtn").addEventListener("click", saveSchoolSetting);
 
-document.getElementById("pCamBtn").addEventListener("click", function() { document.getElementById("pCamInput").click(); });
-document.getElementById("pPdfBtn").addEventListener("click", function() { document.getElementById("pPdfInput").click(); });
-document.getElementById("pClearFileBtn").addEventListener("click", function() { clearDraftFile("paper"); });
-document.getElementById("pCamInput").addEventListener("change", function(e) {
-  if (e.target.files && e.target.files[0]) setDraftFile("paper", e.target.files[0]);
+document.getElementById("topperCamBtn").addEventListener("click", () => document.getElementById("topperCamInput").click());
+document.getElementById("topperCamInput").addEventListener("change", (e) => {
+  const file = e.target.files && e.target.files[0];
+  if (!file) return;
+  draftTopperFile = { name: file.name, type: file.type || "image/jpeg", kind: "Photo", sizeKb: Math.max(1, Math.round(file.size / 1024)), file };
+  document.getElementById("topperFileInfo").textContent = "Selected: " + file.name;
+  const prev = document.getElementById("topperPreview");
+  prev.src = URL.createObjectURL(file); prev.classList.remove("hidden");
 });
-document.getElementById("pPdfInput").addEventListener("change", function(e) {
-  if (e.target.files && e.target.files[0]) setDraftFile("paper", e.target.files[0]);
+document.getElementById("topperAddBtn").addEventListener("click", async () => {
+  if (!me || me.role !== "principal") return alert("Sirf Principal topper photo add kar sakte hain.");
+  if (!draftTopperFile || !draftTopperFile.file) return alert("Pehle camera/photo select karein.");
+  const name = (document.getElementById("topperName").value || "").trim();
+  const up = await uploadToSyllabusBucket("toppers", draftTopperFile);
+  toppers.unshift({ id: "TOP-" + Date.now(), name: name || "School Topper", storagePath: up.storagePath, fileUrl: up.fileUrl, createdAt: Date.now() });
+  await persistPayloadToSupabase();
+  draftTopperFile = null; document.getElementById("topperName").value = ""; document.getElementById("topperCamInput").value = "";
+  document.getElementById("topperFileInfo").textContent = "Koi topper photo select nahi hai.";
+  document.getElementById("topperPreview").classList.add("hidden");
+  render();
 });
 
-document.getElementById("mCamBtn").addEventListener("click", function() { document.getElementById("mCamInput").click(); });
-document.getElementById("mPdfBtn").addEventListener("click", function() { document.getElementById("mPdfInput").click(); });
-document.getElementById("mClearFileBtn").addEventListener("click", function() { clearDraftFile("msg"); });
-document.getElementById("mCamInput").addEventListener("change", function(e) {
-  if (e.target.files && e.target.files[0]) setDraftFile("msg", e.target.files[0]);
+document.getElementById("albCamBtn").addEventListener("click", () => document.getElementById("albCamInput").click());
+document.getElementById("albCamInput").addEventListener("change", (e) => {
+  const file = e.target.files && e.target.files[0];
+  if (!file) return;
+  draftAlbumFile = { name: file.name, type: file.type || "image/jpeg", kind: "Photo", sizeKb: Math.max(1, Math.round(file.size / 1024)), file };
+  document.getElementById("albFileInfo").textContent = "Selected: " + file.name;
+  const prev = document.getElementById("albPreview");
+  prev.src = URL.createObjectURL(file); prev.classList.remove("hidden");
 });
-document.getElementById("mPdfInput").addEventListener("change", function(e) {
-  if (e.target.files && e.target.files[0]) setDraftFile("msg", e.target.files[0]);
+document.getElementById("albUploadBtn").addEventListener("click", async () => {
+  if (!me || me.role !== "principal") return alert("Sirf Principal album me photo upload kar sakte hain.");
+  if (!draftAlbumFile || !draftAlbumFile.file) return alert("Pehle camera/photo select karein.");
+  const title = (document.getElementById("albTitle").value || "School Function").trim();
+  const up = await uploadToSyllabusBucket("album", draftAlbumFile);
+  albumPhotos.unshift({ id: "ALB-" + Date.now(), title, storagePath: up.storagePath, fileUrl: up.fileUrl, dateText: new Date().toLocaleDateString(), createdAt: Date.now() });
+  await persistPayloadToSupabase();
+  draftAlbumFile = null; document.getElementById("albTitle").value = ""; document.getElementById("albCamInput").value = "";
+  document.getElementById("albFileInfo").textContent = "Koi photo select nahi hai.";
+  document.getElementById("albPreview").classList.add("hidden");
+  render();
 });
+
+document.getElementById("fSaveDefaultsBtn").addEventListener("click", async function() {
+  if (!canEdit()) return;
+  const monthKey = document.getElementById("fMonth").value || currentMonthKey();
+  const pf = Math.max(0, toNum(document.getElementById("fPaperFund").value, 0));
+  const stn = Math.max(0, toNum(document.getElementById("fStationery").value, 0));
+  settings = { ...(settings || {}), defaultPaperFund: pf, defaultStationery: stn, updatedAt: Date.now() };
+  students = students.map(s => {
+    const cur = getStudentMonthLedger(s, monthKey);
+    const nextLedger = { ...(s.feeLedger || {}) };
+    nextLedger[monthKey] = { tuition: cur.tuition, paperFund: pf, stationery: stn, paid: cur.paid, note: cur.note };
+    const allSum = getStudentBakayaSummary({ ...s, feeLedger: nextLedger });
+    return { ...s, feeLedger: nextLedger, fee: allSum.totalDue, paid: allSum.totalPaid, updatedAt: Date.now() };
+  });
+  await persistPayloadToSupabase();
+  const msgEl = document.getElementById("fMsg");
+  msgEl.style.color = "#16a34a"; msgEl.textContent = `${monthKey} ke liye Paper Fund (${pf}) aur Stationery (${stn}) save ho gaya.`;
+  render();
+});
+
+document.getElementById("rSaveSubBtn").addEventListener("click", async function() {
+  if (!canEdit()) return;
+  const sid = (document.getElementById("rStudentSid").value || "").trim();
+  const subName = (document.getElementById("rSubName").value || "").trim();
+  const marksRaw = (document.getElementById("rSubMarks").value || "").trim();
+  const passRaw = (document.getElementById("rPassMark").value || "33").trim();
+  const msgEl = document.getElementById("rMsg");
+  if (!sid || !subName || marksRaw === "") { msgEl.style.color = "#dc2626"; msgEl.textContent = "Bacha, Subject aur Marks zaroori hain."; return; }
+  const marks = Number(marksRaw), passMark = Number(passRaw);
+  if (isNaN(marks) || marks < 0 || marks > 100 || isNaN(passMark) || passMark < 1 || passMark > 100) { msgEl.style.color = "#dc2626"; msgEl.textContent = "Marks 0-100 aur Pass % 1-100 ke darmiyan hon."; return; }
+
+  students = students.map(s => {
+    if (String(s.sid) !== sid) return s;
+    const curList = Array.isArray(s.subjectsResult) ? [...s.subjectsResult] : [];
+    const idx = curList.findIndex(x => String(x.name || "").toLowerCase() === subName.toLowerCase());
+    const entry = { name: subName, marks, passMark, updatedAt: Date.now() };
+    if (idx >= 0) curList[idx] = entry; else curList.push(entry);
+    const ev = evaluateStudentSubjects({ ...s, subjectsResult: curList }, passMark);
+    return { ...s, subjectsResult: curList, marks: ev.avg !== null ? ev.avg : s.marks, updatedAt: Date.now() };
+  });
+  settings = { ...(settings || {}), passMark, updatedAt: Date.now() };
+  await persistPayloadToSupabase();
+  document.getElementById("rSubName").value = ""; document.getElementById("rSubMarks").value = "";
+  msgEl.style.color = "#16a34a"; msgEl.textContent = `${subName} (${marks}) save ho gaya.`;
+  render();
+});
+
+document.getElementById("pCamBtn").addEventListener("click", () => document.getElementById("pCamInput").click());
+document.getElementById("pPdfBtn").addEventListener("click", () => document.getElementById("pPdfInput").click());
+document.getElementById("pClearFileBtn").addEventListener("click", () => clearDraftFile("paper"));
+document.getElementById("pCamInput").addEventListener("change", (e) => { if (e.target.files && e.target.files[0]) setDraftFile("paper", e.target.files[0]); });
+document.getElementById("pPdfInput").addEventListener("change", (e) => { if (e.target.files && e.target.files[0]) setDraftFile("paper", e.target.files[0]); });
+
+document.getElementById("mCamBtn").addEventListener("click", () => document.getElementById("mCamInput").click());
+document.getElementById("mPdfBtn").addEventListener("click", () => document.getElementById("mPdfInput").click());
+document.getElementById("mClearFileBtn").addEventListener("click", () => clearDraftFile("msg"));
+document.getElementById("mCamInput").addEventListener("change", (e) => { if (e.target.files && e.target.files[0]) setDraftFile("msg", e.target.files[0]); });
+document.getElementById("mPdfInput").addEventListener("change", (e) => { if (e.target.files && e.target.files[0]) setDraftFile("msg", e.target.files[0]); });
 
 document.getElementById("addStudBtn").addEventListener("click", addStudent);
 document.getElementById("sSearch").addEventListener("input", render);
@@ -1375,24 +1445,15 @@ document.getElementById("addUserBtn").addEventListener("click", addUser);
 
 document.getElementById("exportBtn").addEventListener("click", function() {
   if (!me || me.role !== "principal") return;
-  const blob = new Blob([JSON.stringify({ students, users, papers, notices, simpleMsgs, settings }, null, 2)], { type: "application/json" });
+  const blob = new Blob([JSON.stringify({ students, users, papers, notices, simpleMsgs, toppers, albumPhotos, settings }, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = "genius-school-full-backup.json";
-  a.click();
+  const a = document.createElement("a"); a.href = url; a.download = "genius-school-full-backup.json"; a.click();
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 });
-
-document.getElementById("restoreBtn").addEventListener("click", function() {
-  if (!me || me.role !== "principal") return;
-  document.getElementById("restoreFile").click();
-});
-
+document.getElementById("restoreBtn").addEventListener("click", function() { if (me && me.role === "principal") document.getElementById("restoreFile").click(); });
 document.getElementById("restoreFile").addEventListener("change", async function(e) {
   if (!me || me.role !== "principal") return;
-  const f = e.target.files && e.target.files[0];
-  if (!f) return;
+  const f = e.target.files && e.target.files[0]; if (!f) return;
   try {
     const d = JSON.parse(await f.text());
     if (Array.isArray(d.students)) students = d.students;
@@ -1400,130 +1461,116 @@ document.getElementById("restoreFile").addEventListener("change", async function
     if (Array.isArray(d.papers)) papers = d.papers;
     if (Array.isArray(d.notices)) notices = d.notices;
     if (Array.isArray(d.simpleMsgs)) simpleMsgs = d.simpleMsgs;
-    if (d.settings && typeof d.settings === "object") {
-      settings = { ...settings, ...d.settings, logoDataUrl: d.settings.logoDataUrl || settings.logoDataUrl || "" };
-    }
-    await persistPayloadToSupabase();
-    applyBranding();
-    render();
-    alert("Full backup Supabase me restore ho gaya.");
-  } catch (err) {
-    alert("File durust nahi hai.");
-  }
+    if (Array.isArray(d.toppers)) toppers = d.toppers;
+    if (Array.isArray(d.albumPhotos)) albumPhotos = d.albumPhotos;
+    if (d.settings && typeof d.settings === "object") settings = { ...settings, ...d.settings, logoDataUrl: d.settings.logoDataUrl || settings.logoDataUrl || "" };
+    await persistPayloadToSupabase(); applyBranding(); render(); alert("Full backup restore ho gaya.");
+  } catch (err) { alert("File durust nahi hai."); }
   e.target.value = "";
 });
 
-function uRole(uid) {
-  const found = users.find(u => String(u.id) === String(uid));
-  return found ? found.role : "";
-}
+function uRole(uid) { const found = users.find(u => String(u.id) === String(uid)); return found ? found.role : ""; }
 
 document.getElementById("app").addEventListener("click", async function(e) {
   const t = e.target;
-  if (!t || !t.tagName || t.tagName !== "BUTTON") return;
-  const sid = t.getAttribute("data-sid");
-  const uid = t.getAttribute("data-uid");
-  const pid = t.getAttribute("data-pid");
-  const nid = t.getAttribute("data-nid");
-  const mid = t.getAttribute("data-mid");
-  const fkey = t.getAttribute("data-fkey");
+  if (!t || t.tagName !== "BUTTON") return;
+  const sid = t.getAttribute("data-sid"), uid = t.getAttribute("data-uid"), pid = t.getAttribute("data-pid"), nid = t.getAttribute("data-nid"), mid = t.getAttribute("data-mid"), fkey = t.getAttribute("data-fkey");
 
   if (t.classList.contains("act-edit-stud") && canEdit()) {
-    const s = students.find(x => x.sid === sid);
-    if (!s) return;
+    const s = students.find(x => x.sid === sid); if (!s) return;
     const nCls = prompt("Nayi Class:", s.cls || ""); if (nCls === null) return;
     const nPid = prompt("Nayi Parent ID:", s.pid || ""); if (nPid === null) return;
     const nPh = prompt("Naya WhatsApp Number:", s.phone || ""); if (nPh === null) return;
     students = students.map(x => x.sid === sid ? { ...x, cls: nCls.trim(), pid: nPid.trim(), phone: nPh.trim(), updatedAt: Date.now() } : x);
-    await persistPayloadToSupabase();
-    render();
+    await persistPayloadToSupabase(); render();
   } else if (t.classList.contains("act-del-stud") && me && me.role === "principal") {
     if (!confirm("Delete karein?")) return;
-    students = students.filter(x => x.sid !== sid);
-    await persistPayloadToSupabase();
-    render();
+    students = students.filter(x => x.sid !== sid); await persistPayloadToSupabase(); render();
   } else if (t.classList.contains("act-toggle-p") && canEdit()) {
     students = students.map(x => x.sid === sid ? { ...x, present: !x.present, updatedAt: Date.now() } : x);
-    await persistPayloadToSupabase();
-    render();
+    await persistPayloadToSupabase(); render();
   } else if (t.classList.contains("act-add-fee") && canEdit()) {
-    const a = prompt("Kitni fees jama karni hai?");
+    const s = students.find(x => x.sid === sid); if (!s) return;
+    const monthKey = (document.getElementById("fMonth") && document.getElementById("fMonth").value) || currentMonthKey();
+    const mRow = getStudentMonthLedger(s, monthKey);
+    const a = prompt(`${monthKey} ke liye kitni fees jama karni hai? (Remaining: Rs.${mRow.remaining})`, String(mRow.remaining || ""));
     if (a === null || a.trim() === "") return;
-    const amt = Number(a);
-    if (isNaN(amt) || amt <= 0) { alert("Durust raqam likhein."); return; }
-    students = students.map(x => x.sid === sid ? { ...x, paid: Math.max(0, toNum(x.paid)) + amt, updatedAt: Date.now() } : x);
-    await persistPayloadToSupabase();
-    render();
+    const amt = Number(a); if (isNaN(amt) || amt <= 0) return alert("Durust raqam likhein.");
+    const nextLedger = { ...(s.feeLedger || {}) };
+    nextLedger[monthKey] = { tuition: mRow.tuition, paperFund: mRow.paperFund, stationery: mRow.stationery, paid: mRow.paid + amt, note: mRow.note };
+    const allSum = getStudentBakayaSummary({ ...s, feeLedger: nextLedger });
+    students = students.map(x => x.sid === sid ? { ...x, feeLedger: nextLedger, fee: allSum.totalDue, paid: allSum.totalPaid, updatedAt: Date.now() } : x);
+    await persistPayloadToSupabase(); render();
   } else if (t.classList.contains("act-edit-fee") && me && me.role === "principal") {
-    const a = prompt("Kul nayi fees:");
-    if (a === null || a.trim() === "") return;
-    const nf = Number(a);
-    if (isNaN(nf) || nf < 0) { alert("Durust fees likhein."); return; }
-    students = students.map(x => x.sid === sid ? { ...x, fee: nf, updatedAt: Date.now() } : x);
-    await persistPayloadToSupabase();
-    render();
+    const s = students.find(x => x.sid === sid); if (!s) return;
+    const monthKey = prompt("Month (YYYY-MM):", (document.getElementById("fMonth") && document.getElementById("fMonth").value) || currentMonthKey());
+    if (!monthKey) return;
+    const mRow = getStudentMonthLedger(s, monthKey.trim());
+    const nTuition = prompt("Tuition Fee:", String(mRow.tuition)); if (nTuition === null) return;
+    const nPaper = prompt("Paper Fund:", String(mRow.paperFund)); if (nPaper === null) return;
+    const nStat = prompt("Stationery:", String(mRow.stationery)); if (nStat === null) return;
+    const nPaid = prompt("Is month ki Jama (Paid) Fees:", String(mRow.paid)); if (nPaid === null) return;
+    const tVal = Number(nTuition), pVal = Number(nPaper), sVal = Number(nStat), pdVal = Number(nPaid);
+    if ([tVal, pVal, sVal, pdVal].some(v => isNaN(v) || v < 0)) return alert("Durust numbers likhein.");
+    const nextLedger = { ...(s.feeLedger || {}) };
+    nextLedger[monthKey.trim()] = { tuition: tVal, paperFund: pVal, stationery: sVal, paid: pdVal, note: mRow.note };
+    const allSum = getStudentBakayaSummary({ ...s, feeLedger: nextLedger });
+    students = students.map(x => x.sid === sid ? { ...x, feeLedger: nextLedger, fee: allSum.totalDue, paid: allSum.totalPaid, updatedAt: Date.now() } : x);
+    await persistPayloadToSupabase(); render();
   } else if (t.classList.contains("act-set-marks") && canEdit()) {
-    const m = prompt("Paper ke numbers (0-100):");
-    if (m === null || m.trim() === "") return;
-    const num = Number(m);
-    if (isNaN(num) || num < 0 || num > 100) { alert("Number 0 se 100 ke darmiyan hon."); return; }
+    const m = prompt("Paper ke numbers (0-100):"); if (m === null || m.trim() === "") return;
+    const num = Number(m); if (isNaN(num) || num < 0 || num > 100) return alert("Number 0 se 100 ke darmiyan hon.");
     students = students.map(x => x.sid === sid ? { ...x, marks: num, updatedAt: Date.now() } : x);
-    await persistPayloadToSupabase();
-    render();
+    await persistPayloadToSupabase(); render();
   } else if (t.classList.contains("act-wa-sid") && canEdit()) {
     const s = students.find(x => String(x.sid).toLowerCase() === String(sid).toLowerCase());
-    const msg = decodeURIComponent(t.getAttribute("data-msg") || "");
-    openWhatsApp(s && s.phone, msg);
+    openWhatsApp(s && s.phone, decodeURIComponent(t.getAttribute("data-msg") || ""));
   } else if (t.classList.contains("act-wa-queue") && canEdit()) {
-    const msg = decodeURIComponent(t.getAttribute("data-msg") || "");
-    startBulkQueue(msg);
+    startBulkQueue(decodeURIComponent(t.getAttribute("data-msg") || ""));
   } else if (t.classList.contains("act-wa-pick") && canEdit()) {
     const msg = decodeURIComponent(t.getAttribute("data-msg") || "");
-    const ask = prompt("Student ID ya WhatsApp Number likhein (e.g. ST-101 ya 03001234567):");
-    if (!ask || !ask.trim()) return;
+    const ask = prompt("Student ID ya WhatsApp Number likhein:"); if (!ask || !ask.trim()) return;
     const val = ask.trim();
     const st = students.find(x => String(x.sid).toLowerCase() === val.toLowerCase());
     openWhatsApp(st ? st.phone : val, msg);
   } else if (t.classList.contains("act-share-file") && canEdit()) {
-    const msg = decodeURIComponent(t.getAttribute("data-msg") || "");
-    shareFileOrAlert(fkey, msg);
+    shareFileOrAlert(fkey, decodeURIComponent(t.getAttribute("data-msg") || ""));
   } else if (t.classList.contains("act-del-paper") && canEdit()) {
     if (!confirm("Paper / Syllabus delete karein?")) return;
     const item = papers.find(x => x.id === pid);
     if (item) await removeSyllabusFileByItem(item, "paper file");
-    delete sessionFiles[pid];
-    papers = papers.filter(x => x.id !== pid);
-    await persistPayloadToSupabase();
-    render();
+    delete sessionFiles[pid]; papers = papers.filter(x => x.id !== pid);
+    await persistPayloadToSupabase(); render();
   } else if (t.classList.contains("act-del-notice") && canEdit()) {
     if (!confirm("Notice delete karein?")) return;
-    notices = notices.filter(x => x.id !== nid);
-    await persistPayloadToSupabase();
-    render();
+    notices = notices.filter(x => x.id !== nid); await persistPayloadToSupabase(); render();
   } else if (t.classList.contains("act-del-msg") && canEdit()) {
     if (!confirm("Message delete karein?")) return;
     const item = simpleMsgs.find(x => x.id === mid);
     if (item) await removeSyllabusFileByItem(item, "message file");
-    delete sessionFiles[mid];
-    simpleMsgs = simpleMsgs.filter(x => x.id !== mid);
-    await persistPayloadToSupabase();
-    render();
+    delete sessionFiles[mid]; simpleMsgs = simpleMsgs.filter(x => x.id !== mid);
+    await persistPayloadToSupabase(); render();
+  } else if (t.classList.contains("act-del-topper") && me && me.role === "principal") {
+    if (!confirm("Topper photo delete karein?")) return;
+    const tid = t.getAttribute("data-tid");
+    const item = toppers.find(x => x.id === tid);
+    if (item) await removeSyllabusFileByItem(item, "topper photo");
+    toppers = toppers.filter(x => x.id !== tid); await persistPayloadToSupabase(); render();
+  } else if (t.classList.contains("act-del-album") && me && me.role === "principal") {
+    if (!confirm("Album photo delete karein?")) return;
+    const aid = t.getAttribute("data-aid");
+    const item = albumPhotos.find(x => x.id === aid);
+    if (item) await removeSyllabusFileByItem(item, "album photo");
+    albumPhotos = albumPhotos.filter(x => x.id !== aid); await persistPayloadToSupabase(); render();
   } else if (t.classList.contains("act-pin") && me && me.role === "principal") {
-    const u = users.find(x => x.id === uid);
-    if (!u) return;
-    const np = prompt(u.name + " ka naya PIN:", u.pin || "");
-    if (np === null) return;
-    const cleanPin = np.trim();
-    if (!cleanPin || cleanPin.length < 4) { alert("PIN kam az kam 4 characters ka ho."); return; }
+    const u = users.find(x => x.id === uid); if (!u) return;
+    const np = prompt(u.name + " ka naya PIN:", u.pin || ""); if (np === null) return;
+    const cleanPin = np.trim(); if (!cleanPin || cleanPin.length < 4) return alert("PIN kam az kam 4 characters ka ho.");
     users = users.map(x => x.id === uid ? { ...x, pin: cleanPin, updatedAt: Date.now() } : x);
-    await persistPayloadToSupabase();
-    alert("PIN update ho gaya.");
-    render();
+    await persistPayloadToSupabase(); alert("PIN update ho gaya."); render();
   } else if (t.classList.contains("act-del-u") && me && me.role === "principal" && String(uRole(uid)).toLowerCase() !== "principal") {
     if (!confirm("Delete User?")) return;
-    users = users.filter(x => x.id !== uid);
-    await persistPayloadToSupabase();
-    render();
+    users = users.filter(x => x.id !== uid); await persistPayloadToSupabase(); render();
   }
 });
 
